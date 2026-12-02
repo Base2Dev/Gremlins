@@ -30,7 +30,7 @@ Gremlin turns short or vague user goals into evaluated, ranked multi-option plan
 ```bash
 cd backend
 cp .env.example .env
-# Add your GEMINI_API_KEY in backend/.env
+# Add your GEMINI_API_KEY (and optional GROQ_API_KEY / OPENROUTER_API_KEY fallbacks) in backend/.env
 uv venv .venv
 uv pip install --python .venv/bin/python -r requirements.txt
 .venv/bin/uvicorn main:app --reload --port 8000

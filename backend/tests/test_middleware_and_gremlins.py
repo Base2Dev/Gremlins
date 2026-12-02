@@ -302,3 +302,60 @@ def test_session_setup_save_to_library_and_roadmap_progress():
         t1 = client.patch("/api/sessions/sess-test-01/roadmap/tasks/t1", json={"done": True})
         assert t1.status_code == 200
         assert t1.json()["session"]["roadmap_progress_pct"] == 50
+
+
+def test_gemini_falls_back_through_groq_and_openrouter(monkeypatch):
+    from llm_client import GeminiProvider, LLMResponse
+
+    provider = GeminiProvider(
+        api_key="",
+        groq_api_key="gsk_dummy",
+        groq_model="openai/gpt-oss-20b",
+        openrouter_api_key="sk-or-dummy",
+        openrouter_model="openrouter/free",
+    )
+
+    def fake_compat_sync(fb, prompt: str, *, system_instruction=None):
+        if fb["name"] == "groq":
+            raise RuntimeError("Simulated Groq 429")
+        return LLMResponse(
+            interaction_id="or-123",
+            model=fb["model"],
+            status="completed",
+            output_text="OPENROUTER_FALLBACK_OK",
+            latency_ms=42,
+            usage={"total_tokens": 12},
+            provider=fb["name"],
+            fallback_used=True,
+        )
+
+    async def fake_compat_async(fb, prompt: str, *, system_instruction=None, schema=None):
+        return LLMResponse(
+            interaction_id="chatcmpl-456",
+            model=fb["model"],
+            status="completed",
+            output_text=(
+                '{"default_gremlins":{"wallet":true,"timekeeper":true,"possibility":true,'
+                '"risk":false,"resource":true,"strategist":true},"new_gremlins":[],"reasoning":"groq"}'
+            ),
+            latency_ms=55,
+            usage={"total_tokens": 40},
+            provider=fb["name"],
+            fallback_used=True,
+        )
+
+    monkeypatch.setattr(provider, "_call_openai_compat_sync", fake_compat_sync)
+    monkeypatch.setattr(provider, "_call_openai_compat_async", fake_compat_async)
+
+    sync_res = provider.generate("hello")
+    assert sync_res.provider == "openrouter"
+    assert sync_res.fallback_used is True
+    assert sync_res.output_text == "OPENROUTER_FALLBACK_OK"
+
+    parsed, async_res = asyncio.run(
+        provider.generate_structured("pick team", IdentifierJSON, actor="test-fallback")
+    )
+    assert async_res.provider == "groq"
+    assert async_res.fallback_used is True
+    assert parsed.reasoning == "groq"
+    assert parsed.default_gremlins.risk is False

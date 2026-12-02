@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field
 
 from database import Base, SessionLocal, engine
 from gremlins.defaults import seed_default_gremlins
-from llm_client import DEFAULT_MODEL, GeminiProvider
+from llm_client import DEFAULT_GROQ_MODEL, DEFAULT_MODEL, GeminiProvider
 from middleware.http import RateLimitMiddleware, RequestContextMiddleware, register_exception_handlers
 from middleware.tracer import get_request_traces
 from routers.gremlins import router as gremlins_router
@@ -75,6 +75,9 @@ class HealthResponse(BaseModel):
     status: str
     api_key_configured: bool
     default_model: str
+    fallback_configured: bool = False
+    fallback_model: str | None = None
+    fallback_providers: list[str] = Field(default_factory=list)
 
 
 class PromptTraceResponse(BaseModel):
@@ -85,11 +88,15 @@ class PromptTraceResponse(BaseModel):
 
 @app.get("/api/health", response_model=HealthResponse)
 def health_check() -> HealthResponse:
-    """Return backend health and whether Gemini API credentials are configured."""
+    """Return backend health and configured primary/fallback LLM providers."""
+    fallbacks = provider.configured_fallbacks()
     return HealthResponse(
         status="ok",
         api_key_configured=provider.is_configured,
         default_model=DEFAULT_MODEL,
+        fallback_configured=bool(fallbacks),
+        fallback_model=fallbacks[0]["model"] if fallbacks else None,
+        fallback_providers=[fb["name"] for fb in fallbacks],
     )
 
 
@@ -123,6 +130,9 @@ def ask_gemini(payload: PromptRequest) -> PromptTraceResponse:
             "sent_at": requested_at,
         },
         response_received={
+            "provider": result.provider,
+            "fallback_used": result.fallback_used,
+            "model": result.model,
             "interaction_id": result.interaction_id,
             "status": result.status,
             "output_text": result.output_text,

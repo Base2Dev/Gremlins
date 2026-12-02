@@ -11,6 +11,7 @@ const STAGE_STYLES = {
   mcda_ranking: "bg-cyan-500/15 text-cyan-300",
   roadmap: "bg-indigo-500/15 text-indigo-300",
   output_validation: "bg-orange-500/15 text-orange-300",
+  llm_fallback: "bg-amber-500/20 text-amber-200",
   rate_limit: "bg-rose-500/15 text-rose-300",
 };
 

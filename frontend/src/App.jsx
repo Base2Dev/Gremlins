@@ -80,6 +80,9 @@ export default function App() {
                 <span className="h-2 w-2 rounded-full bg-emerald-400" />
                 <span className="font-medium text-emerald-300">
                   API OK &bull; {health.default_model}
+                  {health.fallback_providers?.length
+                    ? ` (Fallback: ${health.fallback_providers.join(" → ")})`
+                    : ""}
                 </span>
               </div>
             ) : (
