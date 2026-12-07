@@ -79,6 +79,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         is_llm_post = request.method == "POST" and (
             path == "/api/ask"
             or path.endswith("/intake")
+            or path.endswith("/questions")
             or path.endswith("/analyze")
             or path.endswith("/roadmap")
             or path.endswith("/test")

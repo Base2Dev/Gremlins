@@ -6,14 +6,21 @@ import uuid
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
+import httpx
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from database import get_db
 from db_models import GoalSessionRecord, GremlinRecord
-from gremlins.coordinator import generate_plan_roadmap, run_goal_intake, run_multi_agent_analysis
+from gremlins.coordinator import (
+    generate_plan_roadmap,
+    run_follow_up_questioning,
+    run_goal_intake,
+    run_multi_agent_analysis,
+)
 from gremlins.mcda import DEFAULT_MCDA_WEIGHTS, rank_plans_mcda
 from gremlins.schemas import (
+    FollowUpQuestionsRequest,
     MCDAWeightsRequest,
     RoadmapGenerateRequest,
     SessionIntakeRequest,
@@ -43,6 +50,7 @@ def _serialize_session(row: GoalSessionRecord) -> dict[str, Any]:
         "model_name": row.model_name,
         "context_questions": row.context_questions or [],
         "context_answers": row.context_answers or {},
+        "specificity_assessment": row.specificity_assessment or {},
         "inferred_needs": row.inferred_needs or [],
         "assumptions": row.assumptions or [],
         "team_selection": row.team_selection or {},
@@ -132,6 +140,7 @@ async def create_session_intake(
             model_name=chosen_model,
             context_questions=intake["context_questions"],
             context_answers={},
+            specificity_assessment=intake["specificity_assessment"],
             inferred_needs=intake["inferred_needs"],
             assumptions=intake["assumptions"],
             team_selection=intake["team_selection"],
@@ -146,27 +155,27 @@ async def create_session_intake(
             "domain_summary": intake.get("domain_summary", ""),
             "traces": get_request_traces(),
         }
+    except (RuntimeError, httpx.HTTPError, TimeoutError) as exc:
+        raise HTTPException(
+            status_code=503,
+            detail=f"LLM provider temporarily unavailable or rate-limited: {exc}",
+        ) from exc
     finally:
         session_id_var.reset(token)
 
 
-@router.put("/{session_id}/setup")
-def update_session_setup(
-    session_id: str,
-    payload: SessionUpdateSetupRequest,
-    db: Session = Depends(get_db),
-) -> dict[str, Any]:
-    """Step 2: Save context answers, edited assumptions, and reviewed Gremlin team."""
-    row = db.get(GoalSessionRecord, session_id)
-    if row is None:
-        raise HTTPException(status_code=404, detail="Session not found.")
-
-    token = session_id_var.set(session_id)
-    try:
-        raw_team = [m.model_dump() for m in payload.team]
+def _apply_setup_updates(
+    row: GoalSessionRecord,
+    *,
+    context_answers: dict[str, Any],
+    assumptions: list[str],
+    raw_team: list[dict[str, Any]] | None,
+    db: Session,
+) -> list[str]:
+    """Validate team updates, optionally persist auto-generated Gremlins, and update session setup."""
+    notes: list[str] = []
+    if raw_team is not None:
         validated_team, notes = enforce_team_limits(raw_team)
-
-        # Optionally persist auto-generated/session Gremlins into the permanent user library.
         existing_lib = _load_gremlin_library(db)
         for member in validated_team:
             if member.get("save_to_library") and not member.get("gremlin_id"):
@@ -200,13 +209,36 @@ def update_session_setup(
                     member["save_to_library"] = False
                     existing_lib.append({"id": new_id, **verdict.sanitized})
 
-        row.context_answers = payload.context_answers
-        row.assumptions = [a.strip() for a in payload.assumptions if a.strip()]
         team_sel = dict(row.team_selection or {})
         team_sel["members"] = validated_team
         team_sel["guardrail_notes"] = notes
         row.team_selection = team_sel
 
+    row.context_answers = context_answers
+    row.assumptions = [a.strip() for a in assumptions if str(a).strip()]
+    return notes
+
+
+@router.put("/{session_id}/setup")
+def update_session_setup(
+    session_id: str,
+    payload: SessionUpdateSetupRequest,
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Step 2: Save context answers, edited assumptions, and reviewed Gremlin team."""
+    row = db.get(GoalSessionRecord, session_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="Session not found.")
+
+    token = session_id_var.set(session_id)
+    try:
+        notes = _apply_setup_updates(
+            row,
+            context_answers=payload.context_answers,
+            assumptions=payload.assumptions,
+            raw_team=[m.model_dump() for m in payload.team],
+            db=db,
+        )
         db.commit()
         db.refresh(row)
 
@@ -215,6 +247,64 @@ def update_session_setup(
             "guardrail_notes": notes,
             "traces": get_request_traces(),
         }
+    finally:
+        session_id_var.reset(token)
+
+
+@router.post("/{session_id}/questions")
+async def generate_follow_up_questions(
+    session_id: str,
+    payload: FollowUpQuestionsRequest,
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Run Gremlin back-questioning: check goal specificity with answers and ask targeted follow-ups."""
+    row = db.get(GoalSessionRecord, session_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="Session not found.")
+
+    token = session_id_var.set(session_id)
+    try:
+        _apply_setup_updates(
+            row,
+            context_answers=payload.context_answers,
+            assumptions=payload.assumptions,
+            raw_team=[m.model_dump() for m in payload.team] if payload.team is not None else None,
+            db=db,
+        )
+
+        team_members = (row.team_selection or {}).get("members", [])
+        followup = await run_follow_up_questioning(
+            goal_text=row.goal_text,
+            existing_questions=row.context_questions or [],
+            context_answers=row.context_answers or {},
+            assumptions=row.assumptions or [],
+            inferred_needs=row.inferred_needs or [],
+            team_members=team_members,
+            target_gremlin_slugs=payload.target_gremlin_slugs,
+            provider=provider,
+            model=row.model_name,
+        )
+
+        prev_assessment = dict(row.specificity_assessment or {})
+        merged_assessment = {**prev_assessment, **followup["specificity_assessment"]}
+        row.context_questions = followup["all_questions"]
+        row.specificity_assessment = merged_assessment
+        row.assumptions = followup["updated_assumptions"]
+        row.inferred_needs = followup["inferred_needs"]
+
+        db.commit()
+        db.refresh(row)
+
+        return {
+            "session": _serialize_session(row),
+            "new_questions": followup["new_questions"],
+            "traces": get_request_traces(),
+        }
+    except (RuntimeError, httpx.HTTPError, TimeoutError) as exc:
+        raise HTTPException(
+            status_code=503,
+            detail=f"LLM provider temporarily unavailable or rate-limited: {exc}",
+        ) from exc
     finally:
         session_id_var.reset(token)
 
@@ -269,6 +359,11 @@ async def analyze_session_goal(
         }
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except (RuntimeError, httpx.HTTPError, TimeoutError) as exc:
+        raise HTTPException(
+            status_code=503,
+            detail=f"LLM provider temporarily unavailable or rate-limited: {exc}",
+        ) from exc
     finally:
         session_id_var.reset(token)
 
@@ -337,6 +432,7 @@ async def build_session_roadmap(
             assumptions=row.assumptions or [],
             provider=provider,
             model=row.model_name,
+            goal_category=(row.ranking_metadata or {}).get("goal_category", "general"),
         )
         row.selected_plan_id = payload.plan_id
         row.roadmap = roadmap
@@ -348,6 +444,11 @@ async def build_session_roadmap(
             "session": _serialize_session(row),
             "traces": get_request_traces(),
         }
+    except (RuntimeError, httpx.HTTPError, TimeoutError) as exc:
+        raise HTTPException(
+            status_code=503,
+            detail=f"LLM provider temporarily unavailable or rate-limited: {exc}",
+        ) from exc
     finally:
         session_id_var.reset(token)
 

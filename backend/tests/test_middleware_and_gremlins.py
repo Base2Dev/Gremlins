@@ -6,6 +6,7 @@ import os
 import sys
 import tempfile
 from pathlib import Path
+from typing import Any
 
 # Point DATABASE_URL to an isolated temporary SQLite file before importing app modules.
 _TMP_DIR = tempfile.mkdtemp(prefix="gremlin_test_")
@@ -313,6 +314,7 @@ def test_gemini_falls_back_through_groq_and_openrouter(monkeypatch):
         groq_model="openai/gpt-oss-20b",
         openrouter_api_key="sk-or-dummy",
         openrouter_model="openrouter/free",
+        fallback_order="groq,openrouter",
     )
 
     def fake_compat_sync(fb, prompt: str, *, system_instruction=None):
@@ -359,3 +361,227 @@ def test_gemini_falls_back_through_groq_and_openrouter(monkeypatch):
     assert async_res.fallback_used is True
     assert parsed.reasoning == "groq"
     assert parsed.default_gremlins.risk is False
+
+
+def test_sample_placeholders_ignored_and_openrouter_first_order():
+    from llm_client import GeminiProvider
+
+    sample_provider = GeminiProvider(
+        api_key="your_gemini_api_key_here",
+        groq_api_key="your_groq_api_key_here",
+        openrouter_api_key="your_openrouter_api_key_here",
+        fallback_order="openrouter,groq",
+        demo_mode=False,
+    )
+    assert sample_provider.is_configured is False
+    assert sample_provider.configured_fallbacks() == []
+
+    real_fallbacks = GeminiProvider(
+        api_key="your_gemini_api_key_here",
+        groq_api_key="gsk_real_key",
+        openrouter_api_key="sk-or-real-key",
+        fallback_order="openrouter,groq",
+    )
+    assert real_fallbacks.is_configured is False
+    assert [fb["name"] for fb in real_fallbacks.configured_fallbacks()] == [
+        "openrouter",
+        "groq",
+    ]
+
+
+def test_vague_goal_gremlin_back_questioning_flow(monkeypatch):
+    from routers import sessions as sessions_router
+
+    monkeypatch.setattr(sessions_router.provider, "_demo_mode", True)
+    monkeypatch.setattr(sessions_router.provider, "api_key", "")
+    monkeypatch.setattr(sessions_router.provider, "groq_api_key", "")
+    monkeypatch.setattr(sessions_router.provider, "openrouter_api_key", "")
+
+    with TestClient(app) as client:
+        # Step 1: Vague goal triggers specificity check + Gremlin-attributed questions
+        intake_resp = client.post(
+            "/api/sessions/intake",
+            json={"goal_text": "plan a vacation trip"},
+        )
+        assert intake_resp.status_code == 201
+        sess = intake_resp.json()["session"]
+        assert sess["specificity_assessment"]["is_specific_enough"] is False
+        assert sess["specificity_assessment"]["specificity_score"] < 50
+        questions = sess["context_questions"]
+        assert len(questions) >= 3
+        askers = {q["asked_by_slug"] for q in questions}
+        assert "wallet" in askers
+        assert "timekeeper" in askers
+        assert "possibility" in askers
+
+        # Step 2: User answers some questions and triggers follow-up back-questioning
+        followup_resp = client.post(
+            f"/api/sessions/{sess['id']}/questions",
+            json={
+                "context_answers": {
+                    "trip_budget": "$800 - $2,000 (Mid-range)",
+                    "travel_timeframe": "1 week (5-7 days)",
+                },
+                "assumptions": sess["assumptions"],
+                "team": sess["team_selection"]["members"],
+            },
+        )
+        assert followup_resp.status_code == 200
+        followup_data = followup_resp.json()
+        updated_sess = followup_data["session"]
+        assert updated_sess["specificity_assessment"]["is_specific_enough"] is True
+        assert updated_sess["specificity_assessment"]["current_round"] == 2
+        assert len(followup_data["new_questions"]) >= 1
+        assert followup_data["new_questions"][0]["round"] == 2
+        assert len(updated_sess["context_questions"]) == len(questions) + len(
+            followup_data["new_questions"]
+        )
+
+        # Step 3: Ask a single specific Gremlin for a targeted follow-up
+        single_resp = client.post(
+            f"/api/sessions/{sess['id']}/questions",
+            json={
+                "context_answers": updated_sess["context_answers"],
+                "assumptions": updated_sess["assumptions"],
+                "team": updated_sess["team_selection"]["members"],
+                "target_gremlin_slugs": ["wallet"],
+            },
+        )
+        assert single_resp.status_code == 200
+        assert single_resp.json()["new_questions"][0]["asked_by_slug"] == "wallet"
+
+        # Step 4: Full multi-agent analysis + roadmap still works end-to-end
+        monkeypatch.setenv("GREMLIN_ENRICH_LIVE", "false")
+        analyze_resp = client.post(f"/api/sessions/{sess['id']}/analyze")
+        assert analyze_resp.status_code == 200
+        analyzed_sess = analyze_resp.json()["session"]
+        assert len(analyzed_sess["plans"]) == 3
+        first_plan = analyzed_sess["plans"][0]
+        assert first_plan["destination_or_focus"]
+        assert first_plan["distance_or_effort"]
+        assert first_plan["timeline_verdict"]
+        assert len(first_plan["people_feedback"]) >= 1
+
+        roadmap_resp = client.post(
+            f"/api/sessions/{sess['id']}/roadmap",
+            json={"plan_id": first_plan["id"]},
+        )
+        assert roadmap_resp.status_code == 200
+        assert len(roadmap_resp.json()["session"]["roadmap"]["tasks"]) >= 5
+
+
+def test_enricher_fetches_place_photos_and_learning_links(monkeypatch):
+    from gremlins import enricher
+
+    class FakeResp:
+        def __init__(self, status_code: int, payload: Any):
+            self.status_code = status_code
+            self._payload = payload
+
+        def json(self):
+            return self._payload
+
+    class FakeClient:
+        async def get(self, url: str, **kwargs):
+            if "wikipedia.org/w/api.php" in url:
+                return FakeResp(200, {"query": {"search": [{"title": "Hunza Valley"}]}})
+            if "wikipedia.org/api/rest_v1/page/summary" in url:
+                return FakeResp(
+                    200,
+                    {
+                        "title": "Hunza Valley",
+                        "thumbnail": {"source": "https://upload.wikimedia.org/hunza.jpg"},
+                        "content_urls": {"desktop": {"page": "https://en.wikipedia.org/wiki/Hunza_Valley"}},
+                    },
+                )
+            if "commons.wikimedia.org" in url:
+                return FakeResp(
+                    200,
+                    {
+                        "query": {
+                            "pages": {
+                                "1": {
+                                    "title": "File:Hunza_Passu.jpg",
+                                    "imageinfo": [{"mime": "image/jpeg", "thumburl": "https://upload.wikimedia.org/passu.jpg"}],
+                                }
+                            }
+                        }
+                    },
+                )
+            if "openlibrary.org" in url:
+                return FakeResp(
+                    200,
+                    {"docs": [{"key": "/works/OL123W", "title": "Automate the Boring Stuff", "author_name": ["Al Sweigart"]}]},
+                )
+            if "dev.to" in url:
+                return FakeResp(
+                    200,
+                    [{"url": "https://dev.to/python-guide", "title": "Python Roadmap", "reading_time_minutes": 6}],
+                )
+            return FakeResp(404, {})
+
+        async def head(self, url: str, **kwargs):
+            return FakeResp(200, {})
+
+    fake = FakeClient()
+    media = asyncio.run(enricher.fetch_place_media("Hunza Valley", client=fake))
+    assert len(media["photos"]) == 2
+    assert media["photos"][0]["url"] == "https://upload.wikimedia.org/hunza.jpg"
+    assert any("wikipedia.org" in ref["url"] for ref in media["reference_links"])
+
+    resources = asyncio.run(
+        enricher.fetch_learning_resources(
+            ["python programming"],
+            [{"title": "Python Docs", "kind": "tutorial", "url": "https://docs.python.org/3/tutorial/", "note": "Official"}],
+            client=fake,
+        )
+    )
+    kinds = {r["kind"] for r in resources}
+    assert {"tutorial", "book", "article"}.issubset(kinds)
+    assert enricher._extract_dev_tag("C++ programming basics") == "cpp"
+
+
+def test_output_validator_strips_think_tags_and_intake_never_empty():
+    from gremlins.coordinator import _fallback_questions_if_empty
+
+    thought_wrapped = """<think>Let me carefully reason about the team...</think>
+    ```json
+    {
+      "default_gremlins": {
+        "wallet": true, "timekeeper": true, "possibility": true,
+        "risk": false, "resource": true, "strategist": true
+      },
+      "new_gremlins": [],
+      "reasoning": "Core team."
+    }
+    ```"""
+    parsed = asyncio.run(
+        validate_or_repair_json(thought_wrapped, IdentifierJSON, actor="test-think")
+    )
+    assert parsed.reasoning == "Core team."
+
+    trip_qs = _fallback_questions_if_empty("Plan a vacation trip")
+    assert any(q["id"] == "departure_and_travelers" for q in trip_qs)
+    code_qs = _fallback_questions_if_empty("Learn coding")
+    assert len(code_qs) >= 3
+
+
+def test_unconfigured_keys_returns_clear_503_when_demo_mode_off(monkeypatch):
+    import main as main_mod
+    from routers import sessions as sessions_router
+
+    for prov in (main_mod.provider, sessions_router.provider):
+        monkeypatch.setattr(prov, "_demo_mode", False)
+        monkeypatch.setattr(prov, "api_key", "your_gemini_api_key_here")
+        monkeypatch.setattr(prov, "groq_api_key", "your_groq_api_key_here")
+        monkeypatch.setattr(prov, "openrouter_api_key", "your_openrouter_api_key_here")
+
+    with TestClient(app) as client:
+        health = client.get("/api/health").json()
+        assert health["api_key_configured"] is False
+        assert health["fallback_configured"] is False
+        assert health["demo_mode"] is False
+
+        resp = client.post("/api/sessions/intake", json={"goal_text": "plan a vacation trip"})
+        assert resp.status_code == 503
+        assert "backend/.env" in resp.json()["detail"]

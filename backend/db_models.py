@@ -50,6 +50,7 @@ class GoalSessionRecord(Base):
 
     context_questions: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list)
     context_answers: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    specificity_assessment: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
     inferred_needs: Mapped[list[str]] = mapped_column(JSON, default=list)
     assumptions: Mapped[list[str]] = mapped_column(JSON, default=list)
 

@@ -9,6 +9,7 @@ from typing import Any
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
+from sqlalchemy import inspect, text
 
 from database import Base, SessionLocal, engine
 from gremlins.defaults import seed_default_gremlins
@@ -20,10 +21,23 @@ from routers.sessions import router as sessions_router
 from routers.traces import router as traces_router
 
 
+def _ensure_sqlite_columns() -> None:
+    """Add new JSON columns safely if an older SQLite database already exists."""
+    inspector = inspect(engine)
+    if "goal_sessions" in inspector.get_table_names():
+        cols = {c["name"] for c in inspector.get_columns("goal_sessions")}
+        if "specificity_assessment" not in cols:
+            with engine.begin() as conn:
+                conn.execute(
+                    text("ALTER TABLE goal_sessions ADD COLUMN specificity_assessment JSON DEFAULT '{}'")
+                )
+
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     """Initialize database tables and seed default Gremlins on startup."""
     Base.metadata.create_all(bind=engine)
+    _ensure_sqlite_columns()
     db = SessionLocal()
     try:
         seed_default_gremlins(db)
@@ -78,6 +92,7 @@ class HealthResponse(BaseModel):
     fallback_configured: bool = False
     fallback_model: str | None = None
     fallback_providers: list[str] = Field(default_factory=list)
+    demo_mode: bool = False
 
 
 class PromptTraceResponse(BaseModel):
@@ -97,6 +112,7 @@ def health_check() -> HealthResponse:
         fallback_configured=bool(fallbacks),
         fallback_model=fallbacks[0]["model"] if fallbacks else None,
         fallback_providers=[fb["name"] for fb in fallbacks],
+        demo_mode=provider.is_demo_mode,
     )
 
 

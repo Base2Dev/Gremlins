@@ -33,34 +33,24 @@ async def run_gremlin_agent(
     needs_block = "\n".join(f"- {n}" for n in inferred_needs) or "None."
 
     system_instruction = (
-        f"You are {name}, an independent specialist AI agent inside the Gremlin decision-support system.\n"
-        f"Your analytical role: {role}\n"
-        f"Your style/personality traits: {traits} (personality shapes tone only—always perform rigorous analysis).\n"
-        f"Your primary judging criteria: {criteria}\n"
-        f"Special instructions: {extra}\n"
-        "Always return structured, specific, actionable findings grounded in the user's goal and constraints."
+        f"You are {name}, specialist agent in Gremlin. Role: {role}. "
+        f"Traits: {traits}. Criteria: {criteria}. Extra: {extra}\n"
+        "Be ultra-concise and high-signal. No filler prose."
     )
 
-    prompt = f"""Analyze the following user goal strictly from your specialist lens ({name}).
+    prompt = f"""Analyze concisely from your specialist lens ({name}).
 
-User Goal:
-\"\"\"{goal_text}\"\"\"
+Goal: \"\"\"{goal_text}\"\"\"
+Answers: {answers_block}
+Assumptions: {assumptions_block}
+Needs: {needs_block}
 
-User Context Answers:
-{answers_block}
-
-Inferred Needs:
-{needs_block}
-
-Current Working Assumptions:
-{assumptions_block}
-
-Instructions:
-- Provide 3-5 concrete findings specific to your role.
-- List 2-4 constraints, obstacles, or risks from your lens.
-- Provide 2-4 actionable recommendations.
-- In proposed_approaches: if you are Possibility Gremlin, provide at least 3 genuinely distinct approaches (with at least 1 less-obvious path). Other Gremlins may suggest 1-2 tactical variations relevant to their lens.
-- In criteria_emphasis: explain briefly how you judge candidate plans against your focus criteria ({criteria}).
+Rules:
+- summary: 1 crisp sentence (max 20 words).
+- key_findings: 2-3 short bullets (max 12 words each).
+- constraints_or_risks: 1-2 short bullets (max 12 words each).
+- recommendations: 1-2 short bullets (max 12 words each).
+- proposed_approaches: if Possibility Gremlin, give 3 genuinely distinct places/options; otherwise 0-1.
 """
 
     parsed, llm_meta = await provider.generate_structured(
@@ -70,6 +60,7 @@ Instructions:
         stage="agent_execution",
         model=model,
         system_instruction=system_instruction,
+        max_tokens=500,
     )
 
     return {

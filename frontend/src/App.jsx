@@ -69,22 +69,37 @@ export default function App() {
                 Multi-Agent Decision Support
               </span>
             </div>
-            <p className="mt-1 text-xs text-slate-400">
-              Dynamic Gremlin Team Selection &bull; Guardrail &amp; Validation Middleware &bull; User-Defined Gremlin Maker &bull; MCDA + TOPSIS
-            </p>
           </div>
 
           <div className="flex items-center gap-2.5">
             {health ? (
-              <div className="flex items-center gap-2 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-1.5 text-xs">
-                <span className="h-2 w-2 rounded-full bg-emerald-400" />
-                <span className="font-medium text-emerald-300">
-                  API OK &bull; {health.default_model}
-                  {health.fallback_providers?.length
-                    ? ` (Fallback: ${health.fallback_providers.join(" → ")})`
-                    : ""}
-                </span>
-              </div>
+              health.demo_mode ? (
+                <div className="flex items-center gap-2 rounded-lg border border-sky-500/40 bg-sky-500/10 px-3 py-1.5 text-xs">
+                  <span className="h-2 w-2 rounded-full bg-sky-400" />
+                  <span className="font-medium text-sky-200">
+                    Offline Demo Mode &bull; No API Keys Used
+                  </span>
+                </div>
+              ) : !health.api_key_configured && !health.fallback_configured ? (
+                <div className="flex items-center gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-1.5 text-xs">
+                  <span className="h-2 w-2 rounded-full bg-amber-400" />
+                  <span className="font-medium text-amber-200">
+                    Sample .env &bull; Add API keys in backend/.env
+                  </span>
+                </div>
+              ) : (
+                <div className="flex items-center gap-2 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-1.5 text-xs">
+                  <span className="h-2 w-2 rounded-full bg-emerald-400" />
+                  <span className="font-medium text-emerald-300">
+                    {health.api_key_configured
+                      ? `API OK • ${health.default_model}`
+                      : `Fallback Ready • ${health.fallback_providers.join(" → ")}`}
+                    {health.api_key_configured && health.fallback_providers?.length
+                      ? ` (Fallback: ${health.fallback_providers.join(" → ")})`
+                      : ""}
+                  </span>
+                </div>
+              )
             ) : (
               <div className="flex items-center gap-2 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-1.5 text-xs text-rose-300">
                 <span className="h-2 w-2 rounded-full bg-rose-400" />

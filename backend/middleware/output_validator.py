@@ -20,6 +20,8 @@ class OutputValidationError(RuntimeError):
 
 def _strip_code_fences(raw_text: str) -> str:
     text = (raw_text or "").strip()
+    # Strip reasoning blocks emitted by free thinking models before JSON output.
+    text = re.sub(r"<think>.*?</think>", "", text, flags=re.S | re.I).strip()
     match = re.match(r"^```(?:json)?\s*(.*?)\s*```$", text, flags=re.S | re.I)
     if match:
         return match.group(1).strip()

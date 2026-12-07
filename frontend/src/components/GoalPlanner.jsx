@@ -2,9 +2,10 @@ import { useEffect, useState } from "react";
 import { apiRequest } from "../api";
 
 const SAMPLE_GOALS = [
+  "Plan a vacation trip",
+  "Learn coding",
   "I want to learn Python, build a portfolio, and become internship-ready within three months.",
   "Launch a small online shop on a limited budget.",
-  "Switch to a data career within a year while working full-time.",
 ];
 
 const CRITERIA_LABELS = {
@@ -29,9 +30,14 @@ export default function GoalPlanner({ gremlins, onLibraryRefresh, onTracesUpdate
   const [team, setTeam] = useState([]);
   const [weights, setWeights] = useState(null);
 
-  const [busyStep, setBusyStep] = useState(null); // intake | analyze | rank | roadmap
+  const [busyStep, setBusyStep] = useState(null); // intake | questions | analyze | rank | roadmap
+  const [askingGremlinSlug, setAskingGremlinSlug] = useState(null);
+  const [followupNotice, setFollowupNotice] = useState(null);
   const [error, setError] = useState(null);
   const [expandedAgent, setExpandedAgent] = useState(null);
+  const [expandedPlans, setExpandedPlans] = useState({});
+  const [showAgentBreakdown, setShowAgentBreakdown] = useState(false);
+  const [showWeightTuners, setShowWeightTuners] = useState(false);
 
   const loadSessions = async () => {
     try {
@@ -57,6 +63,7 @@ export default function GoalPlanner({ gremlins, onLibraryRefresh, onTracesUpdate
   const openSession = async (sessionId) => {
     try {
       setError(null);
+      setExpandedPlans({});
       const { data } = await apiRequest(`/api/sessions/${sessionId}`);
       syncFromSession(data.session);
     } catch (err) {
@@ -69,7 +76,9 @@ export default function GoalPlanner({ gremlins, onLibraryRefresh, onTracesUpdate
     if (!goalInput.trim() || busyStep) return;
     setBusyStep("intake");
     setError(null);
+    setFollowupNotice(null);
     setCoordinatorNote("");
+    setExpandedPlans({});
     try {
       const { data } = await apiRequest("/api/sessions/intake", {
         method: "POST",
@@ -100,6 +109,45 @@ export default function GoalPlanner({ gremlins, onLibraryRefresh, onTracesUpdate
     onLibraryRefresh?.();
     onTracesUpdated?.();
     return data.session;
+  };
+
+  const handleFollowUpQuestions = async (targetSlugs = null) => {
+    if (!session || busyStep) return;
+    setBusyStep("questions");
+    setAskingGremlinSlug(targetSlugs?.[0] || null);
+    setError(null);
+    setFollowupNotice(null);
+    try {
+      const { data } = await apiRequest(`/api/sessions/${session.id}/questions`, {
+        method: "POST",
+        body: JSON.stringify({
+          context_answers: answers,
+          assumptions,
+          team,
+          target_gremlin_slugs: targetSlugs,
+        }),
+      });
+      syncFromSession(data.session);
+      const added = data.new_questions || [];
+      if (added.length > 0) {
+        const askers = [...new Set(added.map((q) => q.asked_by_name))].join(", ");
+        setFollowupNotice(
+          `${askers} asked ${added.length} follow-up question${added.length > 1 ? "s" : ""} to sharpen the plan.`
+        );
+      } else {
+        setFollowupNotice(
+          data.session?.specificity_assessment?.readiness_summary ||
+            "No further questions needed — the Gremlin team is ready to analyze."
+        );
+      }
+      onLibraryRefresh?.();
+      onTracesUpdated?.();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusyStep(null);
+      setAskingGremlinSlug(null);
+    }
   };
 
   const handleRunAnalysis = async () => {
@@ -219,20 +267,27 @@ export default function GoalPlanner({ gremlins, onLibraryRefresh, onTracesUpdate
 
   const activeCount = team.filter((m) => m.enabled).length;
   const userLibraryGremlins = (gremlins || []).filter((g) => g.source === "user");
+  const assessment = session?.specificity_assessment || {};
+  const specificityScore = assessment.specificity_score ?? 0;
+  const isSpecificEnough = Boolean(assessment.is_specific_enough);
+  const essentialQuestions = (session?.context_questions || []).filter(
+    (q) => q.priority !== "helpful"
+  );
+  const answeredEssentialCount = essentialQuestions.filter((q) =>
+    String(answers[q.id] || "").trim()
+  ).length;
+  const totalAnsweredCount = (session?.context_questions || []).filter((q) =>
+    String(answers[q.id] || "").trim()
+  ).length;
 
   return (
     <div className="space-y-6">
       {/* Step 1: Goal Input */}
       <section className="rounded-xl border border-slate-800 bg-slate-900/70 p-5">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h2 className="text-base font-semibold text-white">
-              1. Enter Your Goal
-            </h2>
-            <p className="text-xs text-slate-400">
-              Even a short, vague goal works — Main Gremlin asks targeted questions and the Gremlin Identifier assembles the specialist team.
-            </p>
-          </div>
+          <h2 className="text-base font-semibold text-white">
+            1. Enter Your Goal
+          </h2>
           <div className="flex flex-wrap gap-1.5">
             {SAMPLE_GOALS.map((g, i) => (
               <button
@@ -297,63 +352,181 @@ export default function GoalPlanner({ gremlins, onLibraryRefresh, onTracesUpdate
         <section className="grid grid-cols-1 gap-6 lg:grid-cols-12">
           {/* Context Questions & Assumptions */}
           <div className="space-y-4 rounded-xl border border-slate-800 bg-slate-900/70 p-5 lg:col-span-6">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="text-base font-semibold text-white">
-                2. Context Discovery &amp; Assumptions
+                2. Gremlin Back-Questioning &amp; Context
               </h2>
-              <span className="rounded bg-slate-800 px-2 py-0.5 text-[11px] text-slate-300">
-                Optional &bull; Skip any
+              <span
+                className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                  isSpecificEnough
+                    ? "bg-emerald-500/15 text-emerald-300"
+                    : "bg-amber-500/15 text-amber-300"
+                }`}
+              >
+                {isSpecificEnough ? "Ready for Analysis" : "Needs More Details"} &bull;{" "}
+                {specificityScore}% specific
               </span>
             </div>
-            {domainSummary && (
-              <p className="rounded-lg bg-slate-950/80 p-3 text-xs text-slate-300">
-                {domainSummary}
-              </p>
+
+            {/* Goal Specificity & Missing Dimensions */}
+            <div className="rounded-lg border border-slate-800 bg-slate-950/80 p-3 space-y-2">
+              <div className="flex items-center justify-between text-[11px] text-slate-400">
+                <span>
+                  Goal Clarity ({totalAnsweredCount}/{(session.context_questions || []).length} answered
+                  {essentialQuestions.length > 0 &&
+                    ` • ${answeredEssentialCount}/${essentialQuestions.length} essential`}
+                  )
+                </span>
+                <span className="font-mono text-slate-300">
+                  Round {assessment.current_round || 1}
+                </span>
+              </div>
+              <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
+                <div
+                  className={`h-full transition-all ${
+                    isSpecificEnough ? "bg-emerald-400" : "bg-amber-400"
+                  }`}
+                  style={{ width: `${Math.max(8, Math.min(100, specificityScore))}%` }}
+                />
+              </div>
+              {(assessment.readiness_summary || domainSummary) && (
+                <p className="text-xs text-slate-300">
+                  {assessment.readiness_summary || domainSummary}
+                </p>
+              )}
+              {(assessment.missing_dimensions || []).length > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                  <span className="text-[11px] text-slate-500">Missing:</span>
+                  {assessment.missing_dimensions.map((dim, idx) => (
+                    <span
+                      key={idx}
+                      className="rounded bg-amber-500/10 px-2 py-0.5 text-[10px] font-medium text-amber-200 ring-1 ring-amber-500/25"
+                    >
+                      {dim}
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {followupNotice && (
+              <div className="rounded-lg border border-sky-500/30 bg-sky-500/10 px-3 py-2 text-xs text-sky-200">
+                {followupNotice}
+              </div>
             )}
 
-            {/* Quick-pick Questions */}
+            {/* Gremlin-Attributed Quick-pick Questions */}
             <div className="space-y-3">
-              {(session.context_questions || []).map((q) => (
-                <div key={q.id} className="rounded-lg border border-slate-800 bg-slate-950/60 p-3">
-                  <div className="text-xs font-medium text-slate-200">{q.question}</div>
-                  {q.why_it_matters && (
-                    <div className="mt-0.5 text-[11px] text-slate-500">{q.why_it_matters}</div>
-                  )}
-                  <div className="mt-2 flex flex-wrap gap-1.5">
-                    {(q.quick_picks || []).map((pick) => {
-                      const selected = answers[q.id] === pick;
-                      return (
-                        <button
-                          key={pick}
-                          type="button"
-                          onClick={() =>
-                            setAnswers((prev) => ({
-                              ...prev,
-                              [q.id]: selected ? "" : pick,
-                            }))
-                          }
-                          className={`rounded-md border px-2.5 py-1 text-xs transition ${
-                            selected
-                              ? "border-emerald-500 bg-emerald-500/20 text-emerald-200"
-                              : "border-slate-700 bg-slate-900 text-slate-300 hover:border-slate-600"
-                          }`}
-                        >
-                          {pick}
-                        </button>
-                      );
-                    })}
-                  </div>
-                  <input
-                    type="text"
-                    value={answers[q.id] || ""}
-                    onChange={(e) =>
-                      setAnswers((prev) => ({ ...prev, [q.id]: e.target.value }))
-                    }
-                    placeholder="Or type your own answer..."
-                    className="mt-2 w-full rounded border border-slate-800 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-200 placeholder-slate-600 focus:border-emerald-500 focus:outline-none"
-                  />
+              {(session.context_questions || []).length === 0 ? (
+                <div
+                  className={`rounded-lg border p-3 text-xs ${
+                    isSpecificEnough
+                      ? "border-emerald-500/30 bg-emerald-500/5 text-emerald-200"
+                      : "border-amber-500/30 bg-amber-500/5 text-amber-200"
+                  }`}
+                >
+                  {isSpecificEnough
+                    ? "Goal details look complete — ready to run."
+                    : "No questions generated for this session yet — click Ask Follow-ups below."}
                 </div>
-              ))}
+              ) : (
+                (session.context_questions || []).map((q) => {
+                  const hasAnswer = Boolean(String(answers[q.id] || "").trim());
+                  const isEssential = q.priority !== "helpful";
+                  return (
+                    <div
+                      key={q.id}
+                      className={`rounded-lg border p-3 transition ${
+                        hasAnswer
+                          ? "border-emerald-500/35 bg-slate-950/70"
+                          : isEssential
+                          ? "border-amber-500/30 bg-slate-950/60"
+                          : "border-slate-800 bg-slate-950/60"
+                      }`}
+                    >
+                      <div className="mb-1.5 flex flex-wrap items-center justify-between gap-1.5">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="rounded bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
+                            {q.asked_by_name || "Main Gremlin"} asks
+                          </span>
+                          <span
+                            className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${
+                              isEssential
+                                ? "bg-amber-500/15 text-amber-300"
+                                : "bg-slate-800 text-slate-400"
+                            }`}
+                          >
+                            {isEssential ? "Essential" : "Optional"}
+                          </span>
+                          {(q.round || 1) > 1 && (
+                            <span className="rounded bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-medium text-sky-300">
+                              Follow-up R{q.round}
+                            </span>
+                          )}
+                        </div>
+                        {hasAnswer && (
+                          <span className="text-[10px] font-medium text-emerald-400">
+                            Answered
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="text-xs font-medium text-slate-100">{q.question}</div>
+                      {q.why_it_matters && (
+                        <div className="mt-0.5 text-[11px] text-slate-500">
+                          {q.why_it_matters}
+                        </div>
+                      )}
+                      <div className="mt-2 flex flex-wrap gap-1.5">
+                        {(q.quick_picks || []).map((pick) => {
+                          const selected = answers[q.id] === pick;
+                          return (
+                            <button
+                              key={pick}
+                              type="button"
+                              onClick={() =>
+                                setAnswers((prev) => ({
+                                  ...prev,
+                                  [q.id]: selected ? "" : pick,
+                                }))
+                              }
+                              className={`rounded-md border px-2.5 py-1 text-xs transition ${
+                                selected
+                                  ? "border-emerald-500 bg-emerald-500/20 text-emerald-200"
+                                  : "border-slate-700 bg-slate-900 text-slate-300 hover:border-slate-600"
+                              }`}
+                            >
+                              {pick}
+                            </button>
+                          );
+                        })}
+                      </div>
+                      <input
+                        type="text"
+                        value={answers[q.id] || ""}
+                        onChange={(e) =>
+                          setAnswers((prev) => ({ ...prev, [q.id]: e.target.value }))
+                        }
+                        placeholder="Or type your own answer..."
+                        className="mt-2 w-full rounded border border-slate-800 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-200 placeholder-slate-600 focus:border-emerald-500 focus:outline-none"
+                      />
+                    </div>
+                  );
+                })
+              )}
+            </div>
+
+            <div className="flex justify-end">
+              <button
+                type="button"
+                onClick={() => handleFollowUpQuestions(null)}
+                disabled={!!busyStep}
+                className="rounded-lg border border-sky-500/40 bg-sky-500/15 px-3.5 py-1.5 text-xs font-semibold text-sky-200 transition hover:bg-sky-500/25 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {busyStep === "questions" && !askingGremlinSlug
+                  ? "Checking..."
+                  : "Ask Follow-ups / Check Readiness"}
+              </button>
             </div>
 
             {/* Inferred Needs */}
@@ -505,17 +678,30 @@ export default function GoalPlanner({ gremlins, onLibraryRefresh, onTracesUpdate
                       </div>
 
                       <div className="flex flex-col items-end gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => toggleTeamMember(idx)}
-                          className={`rounded-md px-2.5 py-1 text-xs font-medium transition ${
-                            m.enabled
-                              ? "bg-emerald-500/20 text-emerald-300 hover:bg-emerald-500/30"
-                              : "bg-slate-800 text-slate-400 hover:bg-slate-700"
-                          }`}
-                        >
-                          {m.enabled ? "Enabled" : "Disabled"}
-                        </button>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => handleFollowUpQuestions([m.slug])}
+                            disabled={!!busyStep}
+                            title={`Let ${m.name} ask targeted clarifying questions`}
+                            className="rounded-md border border-sky-500/35 bg-sky-500/10 px-2 py-1 text-[11px] font-medium text-sky-200 transition hover:bg-sky-500/20 disabled:opacity-50"
+                          >
+                            {busyStep === "questions" && askingGremlinSlug === m.slug
+                              ? "Asking..."
+                              : "Ask"}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => toggleTeamMember(idx)}
+                            className={`rounded-md px-2.5 py-1 text-xs font-medium transition ${
+                              m.enabled
+                                ? "bg-emerald-500/20 text-emerald-300 hover:bg-emerald-500/30"
+                                : "bg-slate-800 text-slate-400 hover:bg-slate-700"
+                            }`}
+                          >
+                            {m.enabled ? "Enabled" : "Disabled"}
+                          </button>
+                        </div>
 
                         {m.source === "system_generated" && !m.gremlin_id && (
                           <button
@@ -581,105 +767,319 @@ export default function GoalPlanner({ gremlins, onLibraryRefresh, onTracesUpdate
         </section>
       )}
 
-      {/* Step 3: Specialist Findings + MCDA Sliders + Ranked Plans */}
+      {/* Step 3: Scannable Ranked Options First + Expandable Details & Collapsible Gremlin Diagnostics */}
       {session && (session.plans || []).length > 0 && (
-        <section className="space-y-6">
-          {/* Specialist Findings Accordion */}
-          <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-5">
-            <h2 className="mb-3 text-base font-semibold text-white">
-              4. Individual Gremlin Findings ({session.agent_results.length} Agents)
-            </h2>
-            <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3">
-              {session.agent_results.map((res, idx) => {
-                const isOpen = expandedAgent === res.slug;
-                return (
-                  <div
-                    key={`${res.slug}-${idx}`}
-                    className="rounded-lg border border-slate-800 bg-slate-950/75 p-3.5"
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <div>
-                        <div className="text-sm font-semibold text-emerald-300">
-                          {res.name}
+        <section className="space-y-5">
+          {/* Header & Optional Collapsible Controls */}
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-base font-bold text-white">
+                4. Recommended Options ({session.plans.length})
+              </h2>
+              {coordinatorNote && (
+                <p className="text-xs text-slate-400">{coordinatorNote}</p>
+              )}
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setShowWeightTuners((v) => !v)}
+                className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-slate-600"
+              >
+                {showWeightTuners ? "Hide Priority Sliders" : "Tune Priorities (MCDA)"}
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowAgentBreakdown((v) => !v)}
+                className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-slate-600"
+              >
+                {showAgentBreakdown
+                  ? "Hide Gremlin Notes"
+                  : `Gremlin Notes (${session.agent_results.length})`}
+              </button>
+            </div>
+          </div>
+
+          {/* Ranked Scannable Plan Cards */}
+          <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
+            {session.plans.map((plan) => {
+              const isExpanded = !!expandedPlans[plan.id];
+              const isTravel =
+                session.ranking_metadata?.goal_category === "travel" ||
+                Boolean(plan.search_query_place) ||
+                (plan.photos || []).length > 0;
+              const hasMediaOrLinks =
+                (plan.photos || []).length > 0 ||
+                (plan.people_feedback || []).length > 0 ||
+                (plan.recommended_resources || []).length > 0;
+
+              return (
+                <div
+                  key={plan.id}
+                  className={`flex flex-col justify-between rounded-xl border p-5 transition ${
+                    plan.rank === 1
+                      ? "border-emerald-500/50 bg-slate-900/90 shadow-lg shadow-emerald-950/20"
+                      : "border-slate-800 bg-slate-900/70"
+                  }`}
+                >
+                  <div className="space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-xs font-semibold text-emerald-300">
+                        #{plan.rank} Best Fit
+                      </span>
+                      <span className="font-mono text-sm font-bold text-white">
+                        {plan.mcda_score} / 100
+                      </span>
+                    </div>
+
+                    <div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h3 className="text-base font-bold text-white">
+                          {plan.title}
+                        </h3>
+                        {plan.is_non_obvious && (
+                          <span className="rounded bg-violet-500/20 px-1.5 py-0.5 text-[10px] font-medium text-violet-300">
+                            Creative Pick
+                          </span>
+                        )}
+                      </div>
+                      <p className="mt-1 text-xs text-slate-300">{plan.tagline}</p>
+                    </div>
+
+                    {/* Ultra-Scannable Key Facts */}
+                    <div className="grid grid-cols-2 gap-2 text-xs">
+                      <div className="rounded-lg bg-slate-950 p-2.5">
+                        <div className="text-[10px] uppercase tracking-wide text-slate-500">
+                          {isTravel ? "Place" : "Focus"}
                         </div>
-                        <div className="mt-0.5 text-[11px] text-slate-400">
-                          {res.latency_ms} ms &bull;{" "}
-                          {res.usage?.total_tokens ?? "?"} tokens
+                        <div className="mt-0.5 font-medium text-slate-100">
+                          {plan.destination_or_focus || plan.title}
                         </div>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setExpandedAgent(isOpen ? null : res.slug)
-                        }
-                        className="text-xs text-sky-400 hover:text-sky-300"
-                      >
-                        {isOpen ? "Less" : "Details"}
-                      </button>
+                      <div className="rounded-lg bg-slate-950 p-2.5">
+                        <div className="text-[10px] uppercase tracking-wide text-slate-500">
+                          {isTravel ? "Distance" : "Effort"}
+                        </div>
+                        <div className="mt-0.5 font-medium text-slate-100">
+                          {plan.distance_or_effort || plan.estimated_duration}
+                        </div>
+                      </div>
+                      <div className="col-span-2 rounded-lg bg-slate-950 p-2.5">
+                        <div className="text-[10px] uppercase tracking-wide text-slate-500">
+                          Timeline Fit ({plan.estimated_duration})
+                        </div>
+                        <div className="mt-0.5 font-medium text-emerald-200">
+                          {plan.timeline_verdict || plan.estimated_duration}
+                        </div>
+                      </div>
+                      <div className="col-span-2 flex items-center justify-between rounded-lg bg-slate-950 px-2.5 py-2">
+                        <span className="text-[10px] uppercase tracking-wide text-slate-500">
+                          Estimated Cost
+                        </span>
+                        <span className="font-semibold text-slate-100">
+                          {plan.estimated_cost}
+                        </span>
+                      </div>
                     </div>
-                    <p className="mt-2 text-xs leading-relaxed text-slate-200">
-                      {res.analysis?.summary}
-                    </p>
 
-                    {isOpen && (
-                      <div className="mt-3 space-y-2 border-t border-slate-800 pt-2.5 text-xs">
-                        <div>
-                          <span className="font-semibold text-slate-300">Findings:</span>
-                          <ul className="mt-1 list-disc pl-4 text-slate-400">
-                            {(res.analysis?.key_findings || []).map((f, i) => (
-                              <li key={i}>{f}</li>
-                            ))}
-                          </ul>
+                    {/* Expand / Collapse Trigger */}
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setExpandedPlans((prev) => ({
+                          ...prev,
+                          [plan.id]: !prev[plan.id],
+                        }))
+                      }
+                      className="flex w-full items-center justify-between rounded-lg border border-slate-800 bg-slate-950/70 px-3 py-2 text-xs font-medium text-sky-300 transition hover:border-sky-500/40 hover:bg-slate-950"
+                    >
+                      <span>
+                        {isExpanded
+                          ? "Hide Details"
+                          : isTravel
+                          ? "Expand: Photos, Reviews & Plan Details"
+                          : hasMediaOrLinks
+                          ? "Expand: Articles, Books, Reviews & Details"
+                          : "Expand: Pros, Steps & Details"}
+                      </span>
+                      <span>{isExpanded ? "▲" : "▼"}</span>
+                    </button>
+
+                    {/* Expanded Details Drawer */}
+                    {isExpanded && (
+                      <div className="space-y-3 border-t border-slate-800 pt-3 text-xs">
+                        {/* Real Photos Strip (for Travel / Places) */}
+                        {(plan.photos || []).length > 0 && (
+                          <div>
+                            <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+                              Photos
+                            </div>
+                            <div className="grid grid-cols-3 gap-2">
+                              {plan.photos.map((photo, pIdx) => (
+                                <a
+                                  key={pIdx}
+                                  href={photo.url}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="group overflow-hidden rounded-lg border border-slate-800 bg-slate-950"
+                                  title={photo.caption}
+                                >
+                                  <img
+                                    src={photo.url}
+                                    alt={photo.caption || plan.title}
+                                    loading="lazy"
+                                    className="h-20 w-full object-cover transition group-hover:scale-105"
+                                    onError={(e) => {
+                                      e.currentTarget.style.display = "none";
+                                    }}
+                                  />
+                                </a>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+
+                        {/* People / Traveler Feedback */}
+                        {(plan.people_feedback || []).length > 0 && (
+                          <div className="rounded-lg bg-slate-950/80 p-2.5">
+                            <div className="font-semibold text-amber-300">
+                              What People Say
+                            </div>
+                            <ul className="mt-1 list-disc space-y-1 pl-4 text-slate-300">
+                              {plan.people_feedback.map((fb, fIdx) => (
+                                <li key={fIdx}>{fb}</li>
+                              ))}
+                            </ul>
+                          </div>
+                        )}
+
+                        {/* Direct Articles, Books, Tutorials & Travel Guides */}
+                        {(plan.recommended_resources || []).length > 0 && (
+                          <div>
+                            <div className="mb-1.5 font-semibold text-sky-300">
+                              {isTravel ? "Guides & Reviews" : "Articles, Books & Tutorials"}
+                            </div>
+                            <div className="space-y-1.5">
+                              {plan.recommended_resources.map((res, rIdx) => (
+                                <a
+                                  key={rIdx}
+                                  href={res.url}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="flex items-start justify-between gap-2 rounded-lg border border-slate-800 bg-slate-950 p-2 transition hover:border-sky-500/40"
+                                >
+                                  <div className="min-w-0">
+                                    <div className="truncate font-medium text-sky-200 underline decoration-sky-500/40">
+                                      {res.title}
+                                    </div>
+                                    {res.note && (
+                                      <div className="text-[11px] text-slate-400">
+                                        {res.note}
+                                      </div>
+                                    )}
+                                  </div>
+                                  <span className="shrink-0 rounded bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-sky-300">
+                                    {res.kind}
+                                  </span>
+                                </a>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+
+                        {(plan.approach_steps || []).length > 0 && (
+                          <div>
+                            <div className="font-semibold text-slate-200">Quick Plan</div>
+                            <ol className="mt-1 list-decimal space-y-0.5 pl-4 text-slate-300">
+                              {plan.approach_steps.map((step, sIdx) => (
+                                <li key={sIdx}>{step}</li>
+                              ))}
+                            </ol>
+                          </div>
+                        )}
+
+                        <div className="grid grid-cols-2 gap-2 text-[11px]">
+                          <div>
+                            <div className="font-semibold text-emerald-300">Pros</div>
+                            <ul className="mt-1 list-disc pl-3.5 text-slate-400">
+                              {(plan.pros || []).slice(0, 3).map((p, i) => (
+                                <li key={i}>{p}</li>
+                              ))}
+                            </ul>
+                          </div>
+                          <div>
+                            <div className="font-semibold text-amber-300">Trade-offs</div>
+                            <ul className="mt-1 list-disc pl-3.5 text-slate-400">
+                              {(plan.cons || []).slice(0, 3).map((c, i) => (
+                                <li key={i}>{c}</li>
+                              ))}
+                            </ul>
+                          </div>
                         </div>
-                        <div>
-                          <span className="font-semibold text-amber-300">Risks / Constraints:</span>
-                          <ul className="mt-1 list-disc pl-4 text-slate-400">
-                            {(res.analysis?.constraints_or_risks || []).map((r, i) => (
-                              <li key={i}>{r}</li>
-                            ))}
-                          </ul>
-                        </div>
-                        <div>
-                          <span className="font-semibold text-emerald-300">Recommendations:</span>
-                          <ul className="mt-1 list-disc pl-4 text-slate-400">
-                            {(res.analysis?.recommendations || []).map((rec, i) => (
-                              <li key={i}>{rec}</li>
-                            ))}
-                          </ul>
+
+                        <div className="rounded-lg bg-slate-950/70 p-2.5 text-[11px] text-slate-400">
+                          <div>
+                            <span className="font-semibold text-slate-300">Score note: </span>
+                            {plan.rank_explanation}
+                          </div>
+                          {(plan.agent_citations || []).length > 0 && (
+                            <div className="mt-1">
+                              <span className="font-semibold text-slate-300">Gremlins: </span>
+                              {plan.agent_citations.slice(0, 2).join(" • ")}
+                            </div>
+                          )}
+                          <div className="mt-1 font-mono text-[10px] text-slate-500">
+                            {plan.tier} &bull; TOPSIS {plan.topsis_score} (#{plan.topsis_rank})
+                          </div>
                         </div>
                       </div>
                     )}
                   </div>
-                );
-              })}
-            </div>
+
+                  <button
+                    type="button"
+                    onClick={() => handleGenerateRoadmap(plan.id)}
+                    disabled={!!busyStep}
+                    className={`mt-4 w-full rounded-lg px-4 py-2 text-xs font-semibold transition ${
+                      session.selected_plan_id === plan.id
+                        ? "bg-emerald-500 text-slate-950 hover:bg-emerald-400"
+                        : "border border-emerald-500/40 bg-emerald-500/10 text-emerald-200 hover:bg-emerald-500/20"
+                    }`}
+                  >
+                    {busyStep === "roadmap"
+                      ? "Building Roadmap..."
+                      : session.selected_plan_id === plan.id
+                      ? "Rebuild Roadmap"
+                      : "Choose Option & Build Roadmap"}
+                  </button>
+                </div>
+              );
+            })}
           </div>
 
-          {/* MCDA Weight Adjuster & TOPSIS Verification */}
-          {weights && (
+          {/* Collapsible MCDA Weight Adjuster & TOPSIS Verification */}
+          {showWeightTuners && weights && (
             <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-5">
               <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <h2 className="text-base font-semibold text-white">
-                    5. MCDA Scoring Weights &amp; TOPSIS Verification
-                  </h2>
+                  <h3 className="text-sm font-semibold text-white">
+                    MCDA Scoring Weights &amp; TOPSIS Verification
+                  </h3>
                   <p className="text-xs text-slate-400">
-                    {coordinatorNote || "Adjust the sliders to re-rank plans immediately."}
+                    Adjust sliders to re-rank options immediately.
                   </p>
                 </div>
-                <div className="flex items-center gap-2 text-xs">
-                  <span
-                    className={`rounded-full px-2.5 py-0.5 font-medium ${
-                      session.ranking_metadata?.top_choice_stable
-                        ? "bg-emerald-500/15 text-emerald-300"
-                        : "bg-amber-500/15 text-amber-300"
-                    }`}
-                  >
-                    {session.ranking_metadata?.top_choice_stable
-                      ? "TOPSIS agrees with #1 rank"
-                      : "TOPSIS differs on #1"}
-                  </span>
-                </div>
+                <span
+                  className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${
+                    session.ranking_metadata?.top_choice_stable
+                      ? "bg-emerald-500/15 text-emerald-300"
+                      : "bg-amber-500/15 text-amber-300"
+                  }`}
+                >
+                  {session.ranking_metadata?.top_choice_stable
+                    ? "TOPSIS agrees with #1 rank"
+                    : "TOPSIS differs on #1"}
+                </span>
               </div>
 
               <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-6">
@@ -711,104 +1111,75 @@ export default function GoalPlanner({ gremlins, onLibraryRefresh, onTracesUpdate
             </div>
           )}
 
-          {/* Ranked Plan Cards */}
-          <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
-            {session.plans.map((plan) => (
-              <div
-                key={plan.id}
-                className={`flex flex-col justify-between rounded-xl border p-5 ${
-                  plan.rank === 1
-                    ? "border-emerald-500/50 bg-slate-900/90 shadow-lg shadow-emerald-950/20"
-                    : "border-slate-800 bg-slate-900/70"
-                }`}
-              >
-                <div className="space-y-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-xs font-semibold text-emerald-300">
-                      #{plan.rank} &bull; {plan.tier}
-                    </span>
-                    <span className="font-mono text-sm font-bold text-white">
-                      {plan.mcda_score} / 100
-                    </span>
-                  </div>
+          {/* Collapsible Individual Gremlin Notes */}
+          {showAgentBreakdown && (
+            <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-5">
+              <h3 className="mb-3 text-sm font-semibold text-white">
+                Individual Gremlin Findings ({session.agent_results.length} Agents)
+              </h3>
+              <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3">
+                {session.agent_results.map((res, idx) => {
+                  const isOpen = expandedAgent === res.slug;
+                  return (
+                    <div
+                      key={`${res.slug}-${idx}`}
+                      className="rounded-lg border border-slate-800 bg-slate-950/75 p-3.5"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <div className="text-sm font-semibold text-emerald-300">
+                            {res.name}
+                          </div>
+                          <div className="mt-0.5 text-[11px] text-slate-400">
+                            {res.latency_ms} ms &bull; {res.provider}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setExpandedAgent(isOpen ? null : res.slug)}
+                          className="text-xs text-sky-400 hover:text-sky-300"
+                        >
+                          {isOpen ? "Less" : "Details"}
+                        </button>
+                      </div>
+                      <p className="mt-2 text-xs leading-relaxed text-slate-200">
+                        {res.analysis?.summary}
+                      </p>
 
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <h3 className="text-base font-bold text-white">
-                        {plan.title}
-                      </h3>
-                      {plan.is_non_obvious && (
-                        <span className="rounded bg-violet-500/20 px-1.5 py-0.5 text-[10px] font-medium text-violet-300">
-                          Creative Option
-                        </span>
+                      {isOpen && (
+                        <div className="mt-3 space-y-2 border-t border-slate-800 pt-2.5 text-xs">
+                          <div>
+                            <span className="font-semibold text-slate-300">Findings:</span>
+                            <ul className="mt-1 list-disc pl-4 text-slate-400">
+                              {(res.analysis?.key_findings || []).map((f, i) => (
+                                <li key={i}>{f}</li>
+                              ))}
+                            </ul>
+                          </div>
+                          <div>
+                            <span className="font-semibold text-amber-300">Risks:</span>
+                            <ul className="mt-1 list-disc pl-4 text-slate-400">
+                              {(res.analysis?.constraints_or_risks || []).map((r, i) => (
+                                <li key={i}>{r}</li>
+                              ))}
+                            </ul>
+                          </div>
+                          <div>
+                            <span className="font-semibold text-emerald-300">Recommendations:</span>
+                            <ul className="mt-1 list-disc pl-4 text-slate-400">
+                              {(res.analysis?.recommendations || []).map((rec, i) => (
+                                <li key={i}>{rec}</li>
+                              ))}
+                            </ul>
+                          </div>
+                        </div>
                       )}
                     </div>
-                    <p className="mt-1 text-xs text-slate-300">{plan.tagline}</p>
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-2 text-xs">
-                    <div className="rounded bg-slate-950 p-2">
-                      <div className="text-slate-500">Duration</div>
-                      <div className="font-medium text-slate-200">{plan.estimated_duration}</div>
-                    </div>
-                    <div className="rounded bg-slate-950 p-2">
-                      <div className="text-slate-500">Cost</div>
-                      <div className="font-medium text-slate-200">{plan.estimated_cost}</div>
-                    </div>
-                  </div>
-
-                  <div className="text-xs text-slate-300">
-                    <span className="font-semibold text-slate-200">Why this rank: </span>
-                    {plan.rank_explanation}
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-2 text-[11px]">
-                    <div>
-                      <div className="font-semibold text-emerald-300">Pros</div>
-                      <ul className="mt-1 list-disc pl-3.5 text-slate-400">
-                        {(plan.pros || []).slice(0, 3).map((p, i) => (
-                          <li key={i}>{p}</li>
-                        ))}
-                      </ul>
-                    </div>
-                    <div>
-                      <div className="font-semibold text-amber-300">Trade-offs</div>
-                      <ul className="mt-1 list-disc pl-3.5 text-slate-400">
-                        {(plan.cons || []).slice(0, 3).map((c, i) => (
-                          <li key={i}>{c}</li>
-                        ))}
-                      </ul>
-                    </div>
-                  </div>
-
-                  <div className="rounded-lg bg-slate-950/70 p-2.5 text-[11px] text-slate-400">
-                    <span className="font-semibold text-slate-300">Agent input: </span>
-                    {(plan.agent_citations || []).slice(0, 2).join(" • ")}
-                    <div className="mt-1 font-mono text-[10px] text-slate-500">
-                      TOPSIS closeness: {plan.topsis_score} (TOPSIS rank #{plan.topsis_rank})
-                    </div>
-                  </div>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => handleGenerateRoadmap(plan.id)}
-                  disabled={!!busyStep}
-                  className={`mt-4 w-full rounded-lg px-4 py-2 text-xs font-semibold transition ${
-                    session.selected_plan_id === plan.id
-                      ? "bg-emerald-500 text-slate-950 hover:bg-emerald-400"
-                      : "border border-emerald-500/40 bg-emerald-500/10 text-emerald-200 hover:bg-emerald-500/20"
-                  }`}
-                >
-                  {busyStep === "roadmap"
-                    ? "Building Roadmap..."
-                    : session.selected_plan_id === plan.id
-                    ? "Rebuild Roadmap"
-                    : "Choose Plan & Build Roadmap"}
-                </button>
+                  );
+                })}
               </div>
-            ))}
-          </div>
+            </div>
+          )}
         </section>
       )}
 
@@ -818,14 +1189,14 @@ export default function GoalPlanner({ gremlins, onLibraryRefresh, onTracesUpdate
           <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 className="text-base font-bold text-white">
-                6. Roadmap: {session.roadmap.plan_title}
+                5. Roadmap: {session.roadmap.plan_title}
               </h2>
               <p className="mt-0.5 text-xs text-slate-300">
                 {session.roadmap.overview}
               </p>
             </div>
             <div className="flex items-center gap-3">
-              <div className="w-36 overflow-hidden rounded-full bg-slate-800 h-2.5">
+              <div className="h-2.5 w-36 overflow-hidden rounded-full bg-slate-800">
                 <div
                   className="h-full bg-emerald-400 transition-all"
                   style={{ width: `${session.roadmap_progress_pct || 0}%` }}
@@ -836,6 +1207,37 @@ export default function GoalPlanner({ gremlins, onLibraryRefresh, onTracesUpdate
               </span>
             </div>
           </div>
+
+          {(session.roadmap.recommended_resources || []).length > 0 && (
+            <div className="mb-4 rounded-lg border border-sky-500/25 bg-slate-950/75 p-3">
+              <div className="mb-2 text-xs font-semibold text-sky-300">
+                Curated Articles, Books &amp; Guides
+              </div>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                {session.roadmap.recommended_resources.map((res, idx) => (
+                  <a
+                    key={idx}
+                    href={res.url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="flex items-start justify-between gap-2 rounded-lg border border-slate-800 bg-slate-900/80 p-2.5 text-xs transition hover:border-sky-500/40"
+                  >
+                    <div className="min-w-0">
+                      <div className="truncate font-medium text-sky-200 underline decoration-sky-500/40">
+                        {res.title}
+                      </div>
+                      {res.note && (
+                        <div className="text-[11px] text-slate-400">{res.note}</div>
+                      )}
+                    </div>
+                    <span className="shrink-0 rounded bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-sky-300">
+                      {res.kind}
+                    </span>
+                  </a>
+                ))}
+              </div>
+            </div>
+          )}
 
           {(session.roadmap.milestones || []).length > 0 && (
             <div className="mb-4 flex flex-wrap gap-2">

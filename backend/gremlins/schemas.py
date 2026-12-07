@@ -71,21 +71,56 @@ class IdentifierJSON(BaseModel):
 
 
 class ContextQuestion(BaseModel):
-    id: str = Field(description="Short snake_case key, e.g. 'weekly_hours'")
+    id: str = Field(description="Short snake_case key, e.g. 'budget' or 'travel_timeframe'")
     question: str = Field(description="Short, clear follow-up question")
     quick_picks: list[str] = Field(
         default_factory=list,
         description="2 to 4 quick-pick answer choices",
     )
     why_it_matters: str = Field(default="", description="1-line explanation of impact on plans")
+    asked_by_slug: str = Field(
+        default="main",
+        description="Slug of the Gremlin asking this question (e.g. 'wallet', 'timekeeper', 'possibility', 'risk', 'resource')",
+    )
+    asked_by_name: str = Field(
+        default="Main Gremlin",
+        description="Display name of the Gremlin asking this question (e.g. 'Wallet Gremlin')",
+    )
+    priority: Literal["essential", "helpful"] = Field(
+        default="essential",
+        description="'essential' when missing detail is required for strong analysis; 'helpful' for optional polish",
+    )
+    round: int = Field(
+        default=1,
+        ge=1,
+        description="Back-questioning round number (1 = initial intake, 2+ = follow-up round)",
+    )
 
 
 class IntakeDiscoveryLLMOutput(BaseModel):
-    """Structured output returned by Main Gremlin during goal intake."""
+    """Structured output returned during goal intake & Gremlin back-questioning."""
 
+    is_specific_enough: bool = Field(
+        default=False,
+        description="True only if the goal already includes concrete constraints (budget, timeframe, scope, preferences)",
+    )
+    specificity_score: int = Field(
+        default=35,
+        ge=0,
+        le=100,
+        description="0-100 score indicating how specific and complete the goal currently is",
+    )
+    missing_dimensions: list[str] = Field(
+        default_factory=list,
+        description="Key missing context dimensions (e.g. 'budget', 'timeframe', 'travelers', 'destination_style')",
+    )
+    readiness_summary: str = Field(
+        default="",
+        description="1-2 sentence explanation of whether the goal needs clarifying questions before analysis",
+    )
     questions: list[ContextQuestion] = Field(
         default_factory=list,
-        description="3 to 5 targeted follow-up questions with quick-pick answers",
+        description="Targeted follow-up questions attributed to specific active Gremlins with quick-pick answers",
     )
     inferred_needs: list[str] = Field(
         default_factory=list,
@@ -96,6 +131,49 @@ class IntakeDiscoveryLLMOutput(BaseModel):
         description="Explicit assumptions used if details are missing",
     )
     domain_summary: str = Field(default="", description="1-2 sentence summary of the goal context")
+
+
+class IntakeWithTeamLLMOutput(IntakeDiscoveryLLMOutput):
+    """Combined single-call intake output: team selection + specificity + Gremlin questions."""
+
+    default_gremlins: DefaultGremlinFlags
+    new_gremlins: list[IdentifiedNewGremlin] = Field(default_factory=list)
+    team_reasoning: str = Field(default="", description="Brief 1-sentence reason for this team")
+
+
+class FollowUpQuestioningLLMOutput(BaseModel):
+    """Structured output returned by Gremlins during follow-up back-questioning rounds."""
+
+    is_specific_enough: bool = Field(
+        default=True,
+        description="True when goal plus existing answers are specific enough for high-quality analysis",
+    )
+    specificity_score: int = Field(
+        default=75,
+        ge=0,
+        le=100,
+        description="Updated 0-100 specificity score after evaluating user answers",
+    )
+    missing_dimensions: list[str] = Field(
+        default_factory=list,
+        description="Remaining missing dimensions, if any",
+    )
+    readiness_summary: str = Field(
+        default="",
+        description="1-2 sentence summary of readiness or remaining gaps",
+    )
+    follow_up_questions: list[ContextQuestion] = Field(
+        default_factory=list,
+        description="0 to 4 NEW non-duplicate follow-up questions attributed to specific Gremlins",
+    )
+    updated_assumptions: list[str] = Field(
+        default_factory=list,
+        description="Refined working assumptions incorporating answered context",
+    )
+    inferred_needs: list[str] = Field(
+        default_factory=list,
+        description="Refined inferred needs",
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -113,44 +191,95 @@ class PlanCriterionScores(BaseModel):
 
 
 class GremlinAnalysisResult(BaseModel):
-    """Structured output every Gremlin (default, dynamic, or user-defined) sends to the Coordinator."""
+    """Compact structured output every Gremlin sends to the Coordinator."""
 
-    summary: str = Field(description="2-3 sentence executive summary from this Gremlin's lens")
-    key_findings: list[str] = Field(description="3 to 5 concrete analytical findings")
-    constraints_or_risks: list[str] = Field(description="2 to 4 constraints, blockers, or risks")
-    recommendations: list[str] = Field(description="2 to 4 actionable recommendations")
+    summary: str = Field(description="1 short sentence summary (max 20 words)")
+    key_findings: list[str] = Field(description="2 to 3 crisp findings (max 12 words each)")
+    constraints_or_risks: list[str] = Field(description="1 to 2 key constraints or risks (max 12 words each)")
+    recommendations: list[str] = Field(description="1 to 2 actionable recommendations (max 12 words each)")
     proposed_approaches: list[str] = Field(
         default_factory=list,
-        description="Distinct ways to achieve the goal (especially required for Possibility Gremlin)",
+        description="2 to 3 distinct options/places/paths (required for Possibility Gremlin)",
     )
     assumptions_used: list[str] = Field(default_factory=list)
-    criteria_emphasis: dict[str, str] = Field(
-        default_factory=dict,
-        description="Notes on how this Gremlin judges plans against its focus criteria",
+    criteria_emphasis: list[str] = Field(
+        default_factory=list,
+        description="Short notes on focus criteria",
     )
     confidence: float = Field(ge=0.0, le=1.0, default=0.8)
 
 
+class GremlinPanelItem(BaseModel):
+    slug: str
+    name: str
+    analysis: GremlinAnalysisResult
+
+
+class MultiGremlinPanelOutput(BaseModel):
+    """Structured multi-agent panel output producing independent analyses for each active Gremlin."""
+
+    results: list[GremlinPanelItem]
+
+
+class RecommendedResource(BaseModel):
+    title: str = Field(description="Resource title (book, article, tutorial, or guide)")
+    kind: Literal["article", "book", "tutorial", "course", "guide", "place_info"] = "article"
+    url: str = Field(description="Direct working https URL")
+    note: str = Field(default="", description="1-line reason why this resource helps")
+
+
 class SynthesizedPlanLLM(BaseModel):
-    id: str = Field(description="plan_a, plan_b, plan_c, etc.")
-    title: str = Field(description="Clear plan title, e.g. 'Plan A: Intensive Self-Study & Portfolio'")
-    tagline: str = Field(description="1-sentence summary of the approach")
-    is_non_obvious: bool = Field(default=False, description="True if this is a less-obvious creative path")
-    approach_steps: list[str] = Field(description="4 to 6 high-level strategic phases")
-    estimated_duration: str = Field(description="e.g. '10-12 weeks at 12 hrs/week'")
-    estimated_cost: str = Field(description="e.g. '$0 - $50 using free open resources'")
-    pros: list[str] = Field(description="2 to 4 key advantages")
-    cons: list[str] = Field(description="2 to 4 key trade-offs or risks")
+    id: str = Field(description="plan_a, plan_b, plan_c")
+    title: str = Field(description="Short specific option title matching the user's exact goal")
+    tagline: str = Field(description="1 crisp sentence (max 15 words)")
+    destination_or_focus: str = Field(
+        default="",
+        description="For travel: 'Place, City/Region'. For other goals: specific track or focus area",
+    )
+    distance_or_effort: str = Field(
+        default="",
+        description="For travel: distance from user's given origin (or 'Depends on departure city' if origin unknown). For other goals: weekly time effort",
+    )
+    timeline_verdict: str = Field(
+        default="",
+        description="Short Yes/No timeline answer based on user's timeframe",
+    )
+    is_non_obvious: bool = Field(default=False, description="True if this is a creative/less-obvious option")
+    approach_steps: list[str] = Field(description="3 to 4 brief high-level steps")
+    estimated_duration: str = Field(description="Concise duration estimate")
+    estimated_cost: str = Field(description="Concise cost estimate")
+    pros: list[str] = Field(description="2 short pros")
+    cons: list[str] = Field(description="1 to 2 short trade-offs")
+    people_feedback: list[str] = Field(
+        default_factory=list,
+        description="2 to 3 concise real-world praise/caution points for this specific option",
+    )
+    search_query_place: str = Field(
+        default="",
+        description="ONLY if goal_category is 'travel': canonical place name for photo lookup; otherwise empty string ''",
+    )
+    resource_queries: list[str] = Field(
+        default_factory=list,
+        description="For non-travel goals: 1-2 exact topic search keywords for books/articles matching the user's chosen topic",
+    )
+    recommended_resources: list[RecommendedResource] = Field(
+        default_factory=list,
+        description="1 to 3 real articles, books, tutorials, or guides for this exact topic",
+    )
     agent_citations: list[str] = Field(
-        description="How specific Gremlins shaped or judged this plan"
+        description="1 to 2 brief notes on how Gremlins judged this option"
     )
     scores: PlanCriterionScores
-    rank_explanation: str = Field(description="Transparent reason for the plan's strengths and trade-offs")
+    rank_explanation: str = Field(description="1 short sentence explaining the score")
 
 
 class PlanSynthesisLLMOutput(BaseModel):
+    goal_category: Literal["travel", "learning", "project", "general"] = Field(
+        default="general",
+        description="'travel' for trips/places, 'learning' for study/coding/skills, 'project' for builds/business, else 'general'",
+    )
     plans: list[SynthesizedPlanLLM] = Field(min_length=3, max_length=4)
-    coordinator_note: str = Field(default="", description="Coordinator synthesis overview")
+    coordinator_note: str = Field(default="", description="1 short sentence coordinator summary")
 
 
 # ---------------------------------------------------------------------------
@@ -163,7 +292,7 @@ class RoadmapTaskLLM(BaseModel):
     title: str
     phase: str
     timeframe: str = Field(description="e.g. 'Week 1-2'")
-    description: str
+    description: str = Field(description="1 crisp actionable sentence")
     dependencies: list[str] = Field(default_factory=list, description="Task IDs that must finish first")
     needed_resources: list[str] = Field(default_factory=list)
     expected_outcome: str
@@ -171,9 +300,13 @@ class RoadmapTaskLLM(BaseModel):
 
 class RoadmapLLMOutput(BaseModel):
     plan_title: str
-    overview: str
-    milestones: list[str] = Field(description="3 to 5 major milestones")
-    tasks: list[RoadmapTaskLLM] = Field(min_length=5, max_length=12)
+    overview: str = Field(description="1-2 short sentences")
+    milestones: list[str] = Field(description="3 to 4 short milestones")
+    recommended_resources: list[RecommendedResource] = Field(
+        default_factory=list,
+        description="2 to 4 direct articles, books, tutorials, or guides for executing this roadmap",
+    )
+    tasks: list[RoadmapTaskLLM] = Field(min_length=5, max_length=10)
 
 
 # ---------------------------------------------------------------------------
@@ -203,6 +336,13 @@ class SessionUpdateSetupRequest(BaseModel):
     context_answers: dict[str, Any] = Field(default_factory=dict)
     assumptions: list[str] = Field(default_factory=list)
     team: list[TeamMemberSelection] = Field(default_factory=list)
+
+
+class FollowUpQuestionsRequest(BaseModel):
+    context_answers: dict[str, Any] = Field(default_factory=dict)
+    assumptions: list[str] = Field(default_factory=list)
+    team: list[TeamMemberSelection] | None = None
+    target_gremlin_slugs: list[str] | None = None
 
 
 class MCDAWeightsRequest(BaseModel):
