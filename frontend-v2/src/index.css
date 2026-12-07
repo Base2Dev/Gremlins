@@ -1,0 +1,112 @@
+@import "tailwindcss";
+
+@layer base {
+  body {
+    font-family: "Inter", system-ui, -apple-system, sans-serif;
+    background-color: #faf9f6;
+    color: #141413;
+  }
+
+  h1, h2, .font-serif-display {
+    font-family: "Fraunces", Georgia, Cambria, serif;
+  }
+
+  code, pre, .font-mono {
+    font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+  }
+}
+
+/* =========================================================
+   2.5D REACTIVE GREMLIN MOTION & POP-OUT PHYSICS
+   ========================================================= */
+
+@keyframes gremlinPopOut {
+  0% {
+    opacity: 0;
+    transform: translateY(24px) scale(0.62) rotate(-3deg);
+  }
+  65% {
+    opacity: 1;
+    transform: translateY(-5px) scale(1.05) rotate(1.5deg);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0px) scale(1) rotate(0deg);
+  }
+}
+
+@keyframes gremlinSquish {
+  0% { transform: scale(1, 1); }
+  25% { transform: scale(1.13, 0.87); }
+  55% { transform: scale(0.93, 1.08) translateY(-7px); }
+  80% { transform: scale(1.03, 0.97); }
+  100% { transform: scale(1, 1); }
+}
+
+@keyframes gremlinWorkTilt {
+  0%, 100% { transform: translateY(0px) rotate(0deg) scale(1); }
+  25% { transform: translateY(-4px) rotate(-1.5deg) scale(1.02); }
+  50% { transform: translateY(0px) rotate(0deg) scale(0.99, 1.01); }
+  75% { transform: translateY(-3px) rotate(1.5deg) scale(1.02); }
+}
+
+@keyframes gremlinHappyHop {
+  0%, 100% { transform: translateY(0px) scale(1); }
+  35% { transform: translateY(-8px) scale(1.04, 0.96); }
+  65% { transform: translateY(1px) scale(0.97, 1.03); }
+}
+
+@keyframes speechPop {
+  0% { opacity: 0; transform: translateY(6px) scale(0.92); }
+  100% { opacity: 1; transform: translateY(0px) scale(1); }
+}
+
+@keyframes dizzyOrbit {
+  0% { transform: rotate(0deg); }
+  100% { transform: rotate(360deg); }
+}
+
+.g-dizzy-orbit {
+  animation: dizzyOrbit 1.4s linear infinite;
+}
+
+.g-pop-out {
+  animation: gremlinPopOut 0.5s cubic-bezier(0.34, 1.56, 0.64, 1) both;
+}
+
+.g-squish {
+  animation: gremlinSquish 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.g-work-tilt {
+  animation: gremlinWorkTilt 1.1s ease-in-out infinite;
+  transform-origin: center bottom;
+}
+
+.g-happy-hop {
+  animation: gremlinHappyHop 0.95s ease-in-out infinite;
+  transform-origin: center bottom;
+}
+
+.g-perspective {
+  perspective: 700px;
+}
+
+.g-cutout-shadow {
+  filter: drop-shadow(0 8px 12px rgba(20, 20, 19, 0.14));
+}
+
+.g-cutout-shadow-lg {
+  filter: drop-shadow(0 12px 18px rgba(20, 20, 19, 0.2));
+}
+
+.speech-pop {
+  animation: speechPop 0.22s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+[data-gremlin-drop-active="true"] {
+  outline: 2px dashed #c96442 !important;
+  outline-offset: 4px !important;
+  background-color: rgba(201, 100, 66, 0.045) !important;
+  transition: outline-color 0.15s ease, background-color 0.15s ease;
+}

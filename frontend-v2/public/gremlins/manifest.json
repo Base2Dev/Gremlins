@@ -1,0 +1,84 @@
+{
+  "coordinator": {
+    "slug": "coordinator",
+    "video": "/gremlins/coordinator.webm",
+    "poster": "/gremlins/coordinator-poster.webp",
+    "fps": 18,
+    "size": 560,
+    "webm_kb": 758.4,
+    "poster_kb": 35.2
+  },
+  "wallet": {
+    "slug": "wallet",
+    "video": "/gremlins/wallet.webm",
+    "poster": "/gremlins/wallet-poster.webp",
+    "fps": 16,
+    "size": 560,
+    "webm_kb": 1005.0,
+    "poster_kb": 50.0
+  },
+  "timekeeper": {
+    "slug": "timekeeper",
+    "video": "/gremlins/timekeeper.webm",
+    "poster": "/gremlins/timekeeper-poster.webp",
+    "fps": 16,
+    "size": 560,
+    "webm_kb": 961.0,
+    "poster_kb": 51.4
+  },
+  "possibility": {
+    "slug": "possibility",
+    "video": "/gremlins/possibility.webm",
+    "poster": "/gremlins/possibility-poster.webp",
+    "fps": 16,
+    "size": 560,
+    "webm_kb": 505.4,
+    "poster_kb": 33.8
+  },
+  "risk": {
+    "slug": "risk",
+    "video": "/gremlins/risk.webm",
+    "poster": "/gremlins/risk-poster.webp",
+    "fps": 16,
+    "size": 560,
+    "webm_kb": 742.1,
+    "poster_kb": 35.4
+  },
+  "resource": {
+    "slug": "resource",
+    "video": "/gremlins/resource.webm",
+    "poster": "/gremlins/resource-poster.webp",
+    "fps": 16,
+    "size": 560,
+    "webm_kb": 650.7,
+    "poster_kb": 29.6
+  },
+  "strategist": {
+    "slug": "strategist",
+    "video": "/gremlins/strategist.webm",
+    "poster": "/gremlins/strategist-poster.webp",
+    "fps": 16,
+    "size": 560,
+    "webm_kb": 469.0,
+    "poster_kb": 20.4
+  },
+  "custom": {
+    "slug": "custom",
+    "video": "/gremlins/custom.webm",
+    "poster": "/gremlins/custom-poster.webp",
+    "fps": 16,
+    "size": 560,
+    "webm_kb": 994.4,
+    "poster_kb": 25.9
+  },
+  "hatching": {
+    "slug": "hatching",
+    "video": "/gremlins/hatching.webm",
+    "poster": "/gremlins/hatching-poster.webp",
+    "frames": 79,
+    "fps": 16,
+    "size": 560,
+    "webm_kb": 481.6,
+    "poster_kb": 32.6
+  }
+}
