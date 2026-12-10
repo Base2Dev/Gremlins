@@ -25,18 +25,13 @@ function computeBlinks(t, anim) {
     const bR = 0.58 - Math.sin(t * 7.5) * 0.25;
     return [bL, bR];
   }
-  if (anim === "grabbed" || anim === "hoverZone") {
-    const rare = t % 6.2;
-    const b = rare < 0.14 ? Math.sin((rare / 0.14) * Math.PI) : 0;
-    return [b, b];
-  }
-  if (anim === "wave") {
+  if (anim === "wave" || anim === "entering") {
     const w = t % 2.1;
     if (w < 0.18) {
       const b = Math.sin((w / 0.18) * Math.PI) * 0.92;
       return [b, b];
     }
-    return [0.18, 0.18];
+    return [0, 0];
   }
   const period = 3.4;
   const cycleIdx = Math.floor(t / period);
@@ -52,35 +47,53 @@ function computeBlinks(t, anim) {
   return [0, 0];
 }
 
+// Reusable scratch objects for zero-allocation per-frame model-space bone offsets
+const _qModel = new THREE.Quaternion();
+const _qParent = new THREE.Quaternion();
+const _qParentInv = new THREE.Quaternion();
+const _qDelta = new THREE.Quaternion();
+const _eulerTmp = new THREE.Euler(0, 0, 0, "XYZ");
+
+/**
+ * Rotate a skinned bone by Euler (rx, ry, rz) defined in upright model space
+ * (where +X is viewer-right, +Y is up, +Z is forward toward camera).
+ */
+function applyModelSpaceEuler(model, bone, rx, ry, rz) {
+  if (!bone || (Math.abs(rx) < 1e-5 && Math.abs(ry) < 1e-5 && Math.abs(rz) < 1e-5)) {
+    return;
+  }
+  bone.parent.updateWorldMatrix(true, false);
+  model.getWorldQuaternion(_qModel);
+  bone.parent.getWorldQuaternion(_qParent);
+  _qParent.premultiply(_qModel.invert());
+  _qDelta.setFromEuler(_eulerTmp.set(rx, ry, rz));
+  _qParentInv.copy(_qParent).invert();
+  bone.quaternion.premultiply(_qParent).premultiply(_qDelta).premultiply(_qParentInv);
+}
+
 /**
  * Real-time Three.js 3D Base Gremlin companion.
  *
- * Loads the 3-node articulated /gremlins/base-gremlin.glb (Body, ArmL, ArmR):
- * - Left & right arms attach to real Three.js shoulder pivot groups
- *   (+/-0.305, 0.515, 0.055) for clean solid waving, pointing, and holding
- *   without vertex stretching.
- * - Body mesh de-quantizes into calibrated world Gremlin meters inside the
- *   shader for blinking/snooze/dizzy eyelids, chest breathing, outer ear perks,
- *   and suspended foot kicks.
+ * Supports 5 animations:
+ * - "idle"      (Idle — kept as before)
+ * - "wave"      (Wave — Mixamo Waving.fbx skeletal clip via THREE.AnimationMixer)
+ * - "concussed" (Dizzy — kept as before)
+ * - "tourHop"   (Hop — kept as before)
+ * - "sleeping"  (Snooze — kept as before)
  */
 export default function BaseGremlin3D({
   animation = "idle",
   size = 136,
   velocityX = 0,
-  velocityY = 0,
   lookAt = { x: 0, y: 0 },
-  explainSide = 0, // -1 (look left) | 0 | +1 (look right)
   className = "",
 }) {
   const containerRef = useRef(null);
   const stateRef = useRef({
     animation,
     velocityX,
-    velocityY,
     lookAt,
-    explainSide,
     enteredAt: performance.now(),
-    droppedAt: 0,
     concussedAt: 0,
     lastCursorMoveAt: performance.now(),
     prevLookX: lookAt.x,
@@ -92,7 +105,6 @@ export default function BaseGremlin3D({
   useEffect(() => {
     const s = stateRef.current;
     if (animation !== s.prevAnim) {
-      if (animation === "dropped") s.droppedAt = performance.now();
       if (animation === "entering") s.enteredAt = performance.now();
       if (animation === "concussed") s.concussedAt = performance.now();
       s.prevAnim = animation;
@@ -104,10 +116,8 @@ export default function BaseGremlin3D({
     }
     s.animation = animation;
     s.velocityX = velocityX;
-    s.velocityY = velocityY;
     s.lookAt = lookAt;
-    s.explainSide = explainSide;
-  }, [animation, velocityX, velocityY, lookAt, explainSide]);
+  }, [animation, velocityX, lookAt]);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -179,24 +189,16 @@ export default function BaseGremlin3D({
     const rootGroup = new THREE.Group();
     scene.add(rootGroup);
 
-    // Real 3D shoulder pivot groups for rigid ArmL / ArmR articulation
-    const shoulderL = new THREE.Group();
-    shoulderL.position.set(-0.305, 0.515, 0.055);
-    const shoulderR = new THREE.Group();
-    shoulderR.position.set(0.305, 0.515, 0.055);
-    rootGroup.add(shoulderL);
-    rootGroup.add(shoulderR);
-
     const bodyUniforms = {
-      uMeshOffset: { value: new THREE.Vector3(0.00024, 0.53467, -0.05763) },
-      uMeshScale: { value: new THREE.Vector3(0.53461, 0.53461, 0.53461) },
+      uBindToGremlin: { value: new THREE.Matrix4() },
+      uGremlinToBind: { value: new THREE.Matrix4() },
+      uBindNormalMat: { value: new THREE.Matrix3() },
+      uInvBindNormalMat: { value: new THREE.Matrix3() },
       uBreath: { value: 0 },
       uBlinkL: { value: 0 },
       uBlinkR: { value: 0 },
       uEarL: { value: 0 },
       uEarR: { value: 0 },
-      uLegL: { value: 0 },
-      uLegR: { value: 0 },
     };
 
     const maxAniso = Math.min(8, renderer.capabilities.getMaxAnisotropy());
@@ -214,25 +216,23 @@ export default function BaseGremlin3D({
       if (mat.map) mat.map.colorSpace = THREE.SRGBColorSpace;
     };
 
-    const configureBodyMaterial = (baseMat) => {
-      // Clone material for Body so ArmL/ArmR keep clean untransformed shader without eyelid/breath overlap
+    const configureSkinnedMaterial = (baseMat) => {
       const mat = baseMat.clone();
       styleSharedMaterial(mat);
-      styleSharedMaterial(baseMat);
-      mat.customProgramCacheKey = () => "gremlin-body-v3";
+      mat.customProgramCacheKey = () => "gremlin-mixamo-skinned-v1";
 
       mat.onBeforeCompile = (shader) => {
         Object.assign(shader.uniforms, bodyUniforms);
 
         shader.vertexShader =
           `
-          uniform vec3 uMeshOffset;
-          uniform vec3 uMeshScale;
+          uniform mat4 uBindToGremlin;
+          uniform mat4 uGremlinToBind;
+          uniform mat3 uBindNormalMat;
+          uniform mat3 uInvBindNormalMat;
           uniform float uBreath;
           uniform float uEarL;
           uniform float uEarR;
-          uniform float uLegL;
-          uniform float uLegR;
           varying vec3 vGremlinPos;
 
           vec2 rot2dBody(vec2 p, float a) {
@@ -246,15 +246,16 @@ export default function BaseGremlin3D({
           "#include <beginnormal_vertex>",
           `
           #include <beginnormal_vertex>
-          vec3 gnPos = position * uMeshScale + uMeshOffset;
+          vec3 gnPos = (uBindToGremlin * vec4(position, 1.0)).xyz;
           float nEarBand = smoothstep(0.70, 0.76, gnPos.y) * (1.0 - smoothstep(0.90, 0.96, gnPos.y));
           float nEarL = smoothstep(-0.285, -0.33, gnPos.x) * nEarBand;
           float nEarR = smoothstep(0.285, 0.33, gnPos.x) * nEarBand;
-          float nLegL = smoothstep(-0.03, -0.09, gnPos.x) * (1.0 - smoothstep(0.13, 0.19, gnPos.y));
-          float nLegR = smoothstep(0.03, 0.09, gnPos.x) * (1.0 - smoothstep(0.13, 0.19, gnPos.y));
-
-          objectNormal.xy = rot2dBody(objectNormal.xy, -uEarL * nEarL + uEarR * nEarR);
-          objectNormal.yz = rot2dBody(objectNormal.yz, uLegL * nLegL + uLegR * nLegR);
+          float earAng = -uEarL * nEarL + uEarR * nEarR;
+          if (abs(earAng) > 0.0005) {
+            vec3 gNorm = normalize(uBindNormalMat * objectNormal);
+            gNorm.xy = rot2dBody(gNorm.xy, earAng);
+            objectNormal = normalize(uInvBindNormalMat * gNorm);
+          }
           `
         );
 
@@ -262,7 +263,8 @@ export default function BaseGremlin3D({
           "#include <begin_vertex>",
           `
           #include <begin_vertex>
-          vec3 gPos = position * uMeshScale + uMeshOffset;
+          vec3 gPos = (uBindToGremlin * vec4(position, 1.0)).xyz;
+          vGremlinPos = gPos;
 
           // 1. Front torso breathing
           float breathMask = smoothstep(0.26, 0.36, gPos.y)
@@ -285,20 +287,7 @@ export default function BaseGremlin3D({
             gPos.xy = vec2(0.29, 0.80) + rot2dBody(p, uEarR * wEarR);
           }
 
-          // 3. Lower feet kick while suspended
-          float wLegL = smoothstep(-0.03, -0.09, gPos.x) * (1.0 - smoothstep(0.13, 0.19, gPos.y));
-          float wLegR = smoothstep(0.03, 0.09, gPos.x) * (1.0 - smoothstep(0.13, 0.19, gPos.y));
-          if (wLegL > 0.001 && abs(uLegL) > 0.001) {
-            vec2 p = gPos.yz - vec2(0.18, 0.0);
-            gPos.yz = vec2(0.18, 0.0) + rot2dBody(p, uLegL * wLegL);
-          }
-          if (wLegR > 0.001 && abs(uLegR) > 0.001) {
-            vec2 p = gPos.yz - vec2(0.18, 0.0);
-            gPos.yz = vec2(0.18, 0.0) + rot2dBody(p, uLegR * wLegR);
-          }
-
-          vGremlinPos = gPos;
-          transformed = (gPos - uMeshOffset) / max(uMeshScale, vec3(0.0001));
+          transformed = (uGremlinToBind * vec4(gPos, 1.0)).xyz;
           `
         );
 
@@ -346,6 +335,20 @@ export default function BaseGremlin3D({
       return mat;
     };
 
+    const rig = {
+      model: null,
+      mixer: null,
+      idleAction: null,
+      waveAction: null,
+      waveWeight: 0,
+      wasWaving: false,
+      restQuats: [],
+      hipsBone: null,
+      hipsRestPos: new THREE.Vector3(),
+      armViewerL: null,
+      armViewerR: null,
+    };
+
     const loader = new GLTFLoader();
     (async () => {
       try {
@@ -359,25 +362,67 @@ export default function BaseGremlin3D({
             const model = gltf.scene;
             model.updateMatrixWorld(true);
 
-            const bodyMesh = model.getObjectByName("Body");
-            const armLMesh = model.getObjectByName("ArmL");
-            const armRMesh = model.getObjectByName("ArmR");
-
             model.traverse((obj) => {
-              if (obj.isMesh && obj.material) {
-                if (obj === bodyMesh || !bodyMesh) {
-                  bodyUniforms.uMeshOffset.value.copy(obj.position);
-                  bodyUniforms.uMeshScale.value.copy(obj.scale);
-                  obj.material = configureBodyMaterial(obj.material);
-                } else {
-                  styleSharedMaterial(obj.material);
+              if ((obj.isSkinnedMesh || obj.isMesh) && obj.material) {
+                if (obj.isSkinnedMesh && obj.skeleton?.bones?.length > 0) {
+                  const mBind = new THREE.Matrix4().multiplyMatrices(
+                    obj.skeleton.bones[0].matrixWorld,
+                    obj.skeleton.boneInverses[0]
+                  );
+                  bodyUniforms.uBindToGremlin.value.copy(mBind);
+                  bodyUniforms.uGremlinToBind.value.copy(mBind).invert();
+                  bodyUniforms.uBindNormalMat.value.getNormalMatrix(mBind);
+                  bodyUniforms.uInvBindNormalMat.value
+                    .copy(bodyUniforms.uBindNormalMat.value)
+                    .invert();
+                  obj.frustumCulled = false;
                 }
+                obj.material = configureSkinnedMaterial(obj.material);
               }
             });
 
+            rig.model = model;
+            rig.armViewerL = model.getObjectByName("mixamorigRightArm");
+            rig.armViewerR = model.getObjectByName("mixamorigLeftArm");
+
+            if (gltf.animations?.length > 0) {
+              const mixer = new THREE.AnimationMixer(model);
+              const idleClip = gltf.animations.find((a) => a.name === "IdleRest");
+              const waveClip =
+                gltf.animations.find((a) => a.name === "Waving") || gltf.animations[0];
+
+              if (idleClip) {
+                const ia = mixer.clipAction(idleClip);
+                ia.setLoop(THREE.LoopRepeat, Infinity);
+                ia.setEffectiveWeight(1);
+                ia.play();
+                rig.idleAction = ia;
+              }
+              if (waveClip) {
+                const wa = mixer.clipAction(waveClip);
+                wa.setLoop(THREE.LoopRepeat, Infinity);
+                wa.timeScale = 1.12;
+                wa.setEffectiveWeight(0);
+                wa.play();
+                rig.waveAction = wa;
+              }
+              mixer.update(0.001);
+              rig.mixer = mixer;
+
+              // Snapshot exact IdleRest bone transforms so procedural offsets never accumulate across frames
+              rig.restQuats = [];
+              model.traverse((obj) => {
+                if (obj.isBone) {
+                  rig.restQuats.push({ bone: obj, quat: obj.quaternion.clone() });
+                }
+              });
+              rig.hipsBone = model.getObjectByName("mixamorigHips");
+              if (rig.hipsBone) {
+                rig.hipsRestPos.copy(rig.hipsBone.position);
+              }
+            }
+
             rootGroup.add(model);
-            if (armLMesh) shoulderL.attach(armLMesh);
-            if (armRMesh) shoulderR.attach(armRMesh);
             setLoaded(true);
           },
           undefined,
@@ -399,13 +444,9 @@ export default function BaseGremlin3D({
       earL: { val: 0, vel: 0 },
       earR: { val: 0, vel: 0 },
       armLX: { val: 0, vel: 0 },
-      armLY: { val: 0, vel: 0 },
       armLZ: { val: 0, vel: 0 },
       armRX: { val: 0, vel: 0 },
-      armRY: { val: 0, vel: 0 },
       armRZ: { val: 0, vel: 0 },
-      legL: { val: 0, vel: 0 },
-      legR: { val: 0, vel: 0 },
     };
 
     let lastNow = performance.now();
@@ -442,10 +483,8 @@ export default function BaseGremlin3D({
       let tBreath = breathPhase;
       let tEarL = Math.sin(t * 1.6) * 0.03;
       let tEarR = Math.sin(t * 1.6 + 0.5) * 0.03;
-      let tArmLX = 0, tArmLY = 0, tArmLZ = -0.02 * breathPhase;
-      let tArmRX = 0, tArmRY = 0, tArmRZ = 0.02 * breathPhase;
-      let tLegL = 0;
-      let tLegR = 0;
+      let tArmLX = 0, tArmLZ = -0.02 * breathPhase;
+      let tArmRX = 0, tArmRZ = 0.02 * breathPhase;
 
       const earMoment = t % 3.8;
       if (anim === "idle" && earMoment < 0.48) {
@@ -468,40 +507,33 @@ export default function BaseGremlin3D({
       let rotStiff = 200;
       let rotDamp = 21;
 
+      const isWaving = anim === "wave" || anim === "entering";
+
       if (anim === "entering") {
         const age = (now - s.enteredAt) * 0.001;
         tScale = 1;
-        tPosY = age < 0.42 ? Math.sin((age / 0.42) * Math.PI) * 0.08 : 0.01;
-        tEarL = 0.16;
-        tEarR = 0.16;
-        tArmRX = -0.26;
-        tArmRY = 0.18;
-        tArmRZ = 1.85 + Math.sin(t * 10.0) * 0.35;
+        tPosY = age < 0.42 ? Math.sin((age / 0.42) * Math.PI) * 0.075 : 0.008;
+        tRotX = 0;
+        tRotY = 0;
+        tRotZ = 0;
+        tEarL = 0.12 + Math.sin(t * 6.5) * 0.05;
+        tEarR = 0.12 - Math.sin(t * 6.5) * 0.05;
+        tArmLX = 0; tArmLZ = 0;
+        tArmRX = 0; tArmRZ = 0;
         posStiff = 280;
         posDamp = 20;
-      } else if (anim === "grabbed") {
-        const leanZ = THREE.MathUtils.clamp(-s.velocityX * 0.028, -0.46, 0.46);
-        const pitchX = THREE.MathUtils.clamp(s.velocityY * 0.016, -0.24, 0.24);
-        const idleSway = Math.sin(t * 2.8) * 0.09;
-        tPosY = 0.11 + Math.sin(t * 2.8) * 0.016;
-        tScale = 1.04;
-        tRotZ = leanZ + idleSway;
-        tRotX = 0.10 + pitchX + Math.cos(t * 2.2) * 0.04;
-        tRotY = leanZ * 0.5 + Math.sin(t * 1.9) * 0.09;
-        tEarL = -0.15;
-        tEarR = -0.15;
-        tArmLX = -0.32;
-        tArmRX = -0.32;
-        tArmLZ = -0.46 - Math.sin(t * 5.4) * 0.14;
-        tArmRZ = 0.46 + Math.sin(t * 5.4) * 0.14;
-        tLegL = Math.sin(t * 7.8) * 0.24;
-        tLegR = -Math.sin(t * 7.8) * 0.24;
-        tBreath = breathPhase * 0.6;
-        posStiff = 340;
-        posDamp = 30;
-        rotStiff = 280;
-        rotDamp = 22;
+      } else if (anim === "wave") {
+        // Driven directly by Mixamo "Waving" skeletal clip via AnimationMixer
+        tPosY = 0.006;
+        tRotX = 0;
+        tRotY = 0;
+        tRotZ = 0;
+        tEarL = 0.10 + Math.sin(t * 6.5) * 0.05;
+        tEarR = 0.10 - Math.sin(t * 6.5) * 0.05;
+        tArmLX = 0; tArmLZ = 0;
+        tArmRX = 0; tArmRZ = 0;
       } else if (anim === "concussed") {
+        // Dizzy — kept as before
         const age = (now - s.concussedAt) * 0.001;
         if (age > 2.8) {
           tRotY = Math.sin(t * 24.0) * 0.34;
@@ -524,56 +556,8 @@ export default function BaseGremlin3D({
         }
         rotStiff = 170;
         rotDamp = 15;
-      } else if (anim === "hoverZone") {
-        tPosY = 0.085 + Math.abs(Math.sin(t * 5.6)) * 0.022;
-        tScale = 1.04;
-        tRotX = 0.19;
-        tRotY = Math.sin(t * 4.0) * 0.08;
-        tRotZ = 0;
-        tEarL = 0.2 + Math.sin(t * 10.0) * 0.06;
-        tEarR = 0.2 + Math.cos(t * 10.0) * 0.06;
-        tArmLX = -0.32;
-        tArmRX = -0.32;
-        tArmLZ = -0.42;
-        tArmRZ = 0.42;
-        rotStiff = 260;
-        rotDamp = 24;
-      } else if (anim === "dropped") {
-        const age = (now - s.droppedAt) * 0.001;
-        const bounce = age < 0.26 ? Math.sin((age / 0.26) * Math.PI) * 0.024 : 0;
-        tPosY = bounce;
-        tScale = 1;
-        tRotX = age < 0.24 ? Math.sin((age / 0.24) * Math.PI) * 0.11 : 0;
-        tRotZ = 0;
-        tEarL = 0.12 * Math.exp(-age * 6.0);
-        tEarR = 0.12 * Math.exp(-age * 6.0);
-        posStiff = 360;
-        posDamp = 30;
-        rotStiff = 280;
-        rotDamp = 26;
-      } else if (anim === "explaining") {
-        // Distinct animated teaching pose with pointing gesture toward highlighted card
-        const dir = s.explainSide === 0 ? -1 : s.explainSide;
-        tRotY = dir * 0.42 + Math.sin(t * 2.6) * 0.05;
-        tRotX = 0.06 + Math.sin(t * 5.4) * 0.075;
-        tRotZ = dir * -0.055 + Math.sin(t * 3.1) * 0.025;
-        tPosY = Math.max(0, Math.sin(t * 5.4) * 0.016);
-        tEarL = 0.14 + Math.sin(t * 5.4) * 0.06;
-        tEarR = 0.14 + Math.cos(t * 5.4) * 0.06;
-        if (dir < 0) {
-          tArmLX = -0.45;
-          tArmLY = -0.15;
-          tArmLZ = -1.08 - Math.sin(t * 6.2) * 0.24;
-          tArmRX = -0.12;
-          tArmRZ = 0.12;
-        } else {
-          tArmRX = -0.45;
-          tArmRY = 0.15;
-          tArmRZ = 1.08 + Math.sin(t * 6.2) * 0.24;
-          tArmLX = -0.12;
-          tArmLZ = -0.12;
-        }
       } else if (anim === "tourHop") {
+        // Hop — kept as before
         const hop = Math.abs(Math.sin(t * 7.2));
         tPosY = hop * 0.12;
         tRotZ = THREE.MathUtils.clamp(-s.velocityX * 0.018, -0.22, 0.22);
@@ -584,19 +568,8 @@ export default function BaseGremlin3D({
         tArmRX = -0.20;
         tArmLZ = -(0.18 + hop * 0.45);
         tArmRZ = 0.18 + hop * 0.45;
-      } else if (anim === "wave" || anim === "happy") {
-        // Real 3D right arm lifted high beside cheek and waving briskly
-        tPosY = 0.008 + Math.sin(t * 4.2) * 0.008;
-        tRotZ = -0.06 + Math.sin(t * 4.2) * 0.03;
-        tRotY = -0.16 + Math.sin(t * 2.6) * 0.06;
-        tRotX = -0.04;
-        tEarL = 0.12 + Math.sin(t * 8.5) * 0.06;
-        tEarR = 0.12 - Math.sin(t * 8.5) * 0.06;
-        tArmRX = -0.26;
-        tArmRY = 0.18;
-        tArmRZ = 1.92 + Math.sin(t * 8.8) * 0.36;
-        tArmLZ = -0.06;
       } else if (anim === "sleeping") {
+        // Snooze — kept as before
         const snoozeBreath = Math.sin(t * 1.45);
         tBreath = snoozeBreath * 1.8;
         tPosY = -0.015 + (snoozeBreath * 0.5 + 0.5) * 0.014;
@@ -619,20 +592,63 @@ export default function BaseGremlin3D({
       stepSpring(springs.earL, tEarL, 280, 21, dt);
       stepSpring(springs.earR, tEarR, 280, 21, dt);
       stepSpring(springs.armLX, tArmLX, 260, 20, dt);
-      stepSpring(springs.armLY, tArmLY, 260, 20, dt);
       stepSpring(springs.armLZ, tArmLZ, 260, 19, dt);
       stepSpring(springs.armRX, tArmRX, 260, 20, dt);
-      stepSpring(springs.armRY, tArmRY, 260, 20, dt);
       stepSpring(springs.armRZ, tArmRZ, 260, 19, dt);
-      stepSpring(springs.legL, tLegL, 260, 20, dt);
-      stepSpring(springs.legR, tLegR, 260, 20, dt);
+
+      // Update Mixamo skeletal AnimationMixer (crossfade IdleRest <-> Waving)
+      if (rig.mixer && rig.model) {
+        // Always reset bones to clean IdleRest baseline before mixer / procedural offsets
+        for (let i = 0; i < rig.restQuats.length; i++) {
+          const entry = rig.restQuats[i];
+          entry.bone.quaternion.copy(entry.quat);
+        }
+        if (rig.hipsBone) {
+          rig.hipsBone.position.copy(rig.hipsRestPos);
+        }
+
+        if (isWaving && !rig.wasWaving && rig.waveAction) {
+          rig.waveAction.reset();
+          rig.waveAction.setLoop(THREE.LoopRepeat, Infinity);
+          rig.waveAction.timeScale = 1.12;
+          rig.waveAction.time = 0.38;
+          rig.waveAction.play();
+        }
+        rig.wasWaving = isWaving;
+
+        const targetW = isWaving ? 1 : 0;
+        rig.waveWeight += (targetW - rig.waveWeight) * Math.min(1, dt * 10);
+        if (rig.waveWeight < 0.001 && targetW === 0) rig.waveWeight = 0;
+        if (rig.waveWeight > 0.999 && targetW === 1) rig.waveWeight = 1;
+
+        if (rig.waveWeight > 0) {
+          if (rig.idleAction) rig.idleAction.setEffectiveWeight(1 - rig.waveWeight);
+          if (rig.waveAction) rig.waveAction.setEffectiveWeight(rig.waveWeight);
+          rig.mixer.update(Math.max(dt, 0.0001));
+        }
+
+        const procW = 1 - rig.waveWeight;
+        if (procW > 0.001) {
+          applyModelSpaceEuler(
+            rig.model,
+            rig.armViewerL,
+            springs.armLX.val * procW,
+            0,
+            springs.armLZ.val * procW
+          );
+          applyModelSpaceEuler(
+            rig.model,
+            rig.armViewerR,
+            springs.armRX.val * procW,
+            0,
+            springs.armRZ.val * procW
+          );
+        }
+      }
 
       rootGroup.position.y = springs.posY.val;
       rootGroup.rotation.set(springs.rotX.val, springs.rotY.val, springs.rotZ.val);
       rootGroup.scale.setScalar(springs.scale.val);
-
-      shoulderL.rotation.set(springs.armLX.val, springs.armLY.val, springs.armLZ.val);
-      shoulderR.rotation.set(springs.armRX.val, springs.armRY.val, springs.armRZ.val);
 
       const airFactor = THREE.MathUtils.clamp(1 - springs.posY.val * 3.5, 0.45, 1);
       shadowDisc.scale.setScalar(airFactor * springs.scale.val);
@@ -644,8 +660,6 @@ export default function BaseGremlin3D({
       bodyUniforms.uBlinkR.value = blinkR;
       bodyUniforms.uEarL.value = springs.earL.val;
       bodyUniforms.uEarR.value = springs.earR.val;
-      bodyUniforms.uLegL.value = springs.legL.val;
-      bodyUniforms.uLegR.value = springs.legR.val;
 
       renderer.render(scene, camera);
     };

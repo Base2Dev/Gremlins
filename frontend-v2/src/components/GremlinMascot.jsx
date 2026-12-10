@@ -139,9 +139,15 @@ export default function GremlinMascot({
     >
       {/* Speech Bubble */}
       {activeSpeech && (
-        <div className="speech-pop pointer-events-none absolute -top-10 left-1/2 z-30 w-max max-w-[210px] -translate-x-1/2 rounded-xl border border-[#D8C9AE] bg-[#FFFDF8] px-2.5 py-1.5 text-center text-[11px] font-semibold leading-tight text-[#2A1F16] shadow-lg">
+        <div className="g-float-popover speech-pop pointer-events-none absolute -top-10 left-1/2 z-30 w-max max-w-[210px] -translate-x-1/2 px-2.5 py-1.5 text-center text-[11px] font-semibold leading-tight text-[var(--g-text)]">
           {activeSpeech}
-          <span className="absolute -bottom-1.5 left-1/2 h-2.5 w-2.5 -translate-x-1/2 rotate-45 border-b border-r border-[#D8C9AE] bg-[#FFFDF8]" />
+          <span
+            className="absolute -bottom-1.5 left-1/2 h-2.5 w-2.5 -translate-x-1/2 rotate-45 border-b border-r"
+            style={{
+              backgroundColor: "var(--g-surface)",
+              borderColor: "var(--g-border-strong)",
+            }}
+          />
         </div>
       )}
 

@@ -178,29 +178,29 @@ export default function GremlinMaker({ gremlins, onLibraryRefresh, onTracesUpdat
 
   return (
     <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-      {/* Left: Gremlin Maker Studio */}
-      <section data-gremlin-guide="maker-form" className="rounded-2xl border border-[#E6E2D8] bg-white p-5 lg:col-span-5">
-        <div className="mb-4 flex items-center justify-between">
+      {/* Left: Gremlin Forge Studio */}
+      <section data-gremlin-guide="maker-form" className="g-card p-5 lg:col-span-5">
+        <div className="mb-4 flex items-center justify-between gap-2">
           <div>
-            <h2 className="font-serif-display text-lg font-medium text-[#141413]">
-              {form.id ? `Edit ${form.name}` : "User-Defined Gremlin Maker"}
+            <h2 className="font-display text-lg font-bold">
+              {form.id ? `Edit ${form.name}` : "Gremlin Forge"}
             </h2>
-            <p className="text-xs text-[#6E6B63]">
-              Design reusable Gremlins with live character &amp; guardrail checks.
+            <p className="text-xs text-[var(--g-text-muted)]">
+              Craft reusable specialist Gremlins with live guardrail validation.
             </p>
           </div>
           {form.id && (
             <button
               type="button"
               onClick={() => setForm(EMPTY_FORM)}
-              className="rounded-lg border border-[#E2DDD2] bg-[#FAF9F6] px-2.5 py-1 text-xs font-medium text-[#141413] hover:bg-[#F0ECE1]"
+              className="g-btn-secondary px-2.5 py-1 text-xs font-semibold"
             >
               Cancel Edit
             </button>
           )}
         </div>
 
-        <div data-gremlin-guide="maker-preview" className="mb-4 flex items-center gap-4 rounded-xl border border-[#ECE8DF] bg-[#FAF9F6] p-3.5">
+        <div data-gremlin-guide="maker-preview" className="g-panel-recessed mb-4 flex items-center gap-4 p-3.5">
           <GremlinMascot
             gremlin={{
               ...form,
@@ -212,15 +212,18 @@ export default function GremlinMaker({ gremlins, onLibraryRefresh, onTracesUpdat
             size={84}
           />
           <div className="min-w-0 flex-1">
-            <div className="truncate text-sm font-semibold text-[#141413]">
+            <div className="font-display truncate text-sm font-bold">
               {form.name.trim() || "New Custom Gremlin"}
             </div>
-            <p className="mt-0.5 line-clamp-2 text-[11px] text-[#6E6B63]">
+            <p className="mt-0.5 line-clamp-2 text-[11px] text-[var(--g-text-muted)]">
               {form.role.trim() || "Define its analytical role, traits, and focus criteria below."}
             </p>
             <div className="mt-2 flex flex-wrap gap-1">
               {form.focus_criteria.slice(0, 3).map((c) => (
-                <span key={c} className="rounded border border-[#E2DDD2] bg-white px-1.5 py-0.5 text-[10px] font-medium text-[#3D3C38]">
+                <span
+                  key={c}
+                  className="g-badge-accent rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold"
+                >
                   {c}
                 </span>
               ))}
@@ -230,22 +233,20 @@ export default function GremlinMaker({ gremlins, onLibraryRefresh, onTracesUpdat
 
         <form onSubmit={handleSave} className="space-y-4">
           <div>
-            <label className="mb-1 block text-xs font-semibold text-[#141413]">
-              Name
-            </label>
+            <label className="mb-1 block text-xs font-bold">Name</label>
             <input
               type="text"
               value={form.name}
               disabled={form.is_locked_role}
               onChange={(e) => setForm({ ...form, name: e.target.value })}
               placeholder='e.g. "Study Gremlin" or "Marketing Gremlin"'
-              className="w-full rounded-xl border border-[#E2DDD2] bg-[#FAF9F6] px-3 py-2 text-sm text-[#141413] disabled:opacity-60 focus:border-[#141413] focus:bg-white focus:outline-none"
+              className="g-input w-full px-3 py-2 text-sm disabled:opacity-60"
             />
           </div>
 
           <div>
-            <label className="mb-1 block text-xs font-semibold text-[#141413]">
-              Analytical Role {form.is_locked_role && "(Locked for Default Gremlin)"}
+            <label className="mb-1 block text-xs font-bold">
+              Analytical Role {form.is_locked_role && "(Locked for Core Gremlin)"}
             </label>
             <textarea
               rows={2}
@@ -253,12 +254,12 @@ export default function GremlinMaker({ gremlins, onLibraryRefresh, onTracesUpdat
               disabled={form.is_locked_role}
               onChange={(e) => setForm({ ...form, role: e.target.value })}
               placeholder="What specific part of the goal does this Gremlin analyze?"
-              className="w-full rounded-xl border border-[#E2DDD2] bg-[#FAF9F6] px-3 py-2 text-xs text-[#141413] disabled:opacity-60 focus:border-[#141413] focus:bg-white focus:outline-none"
+              className="g-input w-full px-3 py-2 text-xs disabled:opacity-60"
             />
           </div>
 
           <div>
-            <label className="mb-1.5 block text-xs font-semibold text-[#141413]">
+            <label className="mb-1.5 block text-xs font-bold">
               Personality Traits (style only, max 6)
             </label>
             <div className="flex flex-wrap gap-1.5">
@@ -269,10 +270,10 @@ export default function GremlinMaker({ gremlins, onLibraryRefresh, onTracesUpdat
                     key={trait}
                     type="button"
                     onClick={() => toggleTag("personality_traits", trait)}
-                    className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition ${
+                    className={`rounded-lg border px-2.5 py-1 text-xs font-semibold transition ${
                       active
-                        ? "border-[#141413] bg-[#141413] text-white"
-                        : "border-[#E2DDD2] bg-[#FAF9F6] text-[#5C5A54] hover:border-[#B8B2A6]"
+                        ? "border-[var(--g-accent)] bg-[var(--g-accent)] text-[var(--g-accent-fg)]"
+                        : "border-[var(--g-border)] bg-[var(--g-surface-2)] text-[var(--g-text-secondary)] hover:border-[var(--g-accent)]"
                     }`}
                   >
                     {trait}
@@ -286,7 +287,7 @@ export default function GremlinMaker({ gremlins, onLibraryRefresh, onTracesUpdat
                 value={traitInput}
                 onChange={(e) => setTraitInput(e.target.value)}
                 placeholder="Custom trait..."
-                className="flex-1 rounded-lg border border-[#E2DDD2] bg-[#FAF9F6] px-2.5 py-1.5 text-xs text-[#141413] focus:border-[#141413] focus:outline-none"
+                className="g-input flex-1 px-2.5 py-1.5 text-xs"
               />
               <button
                 type="button"
@@ -294,7 +295,7 @@ export default function GremlinMaker({ gremlins, onLibraryRefresh, onTracesUpdat
                   toggleTag("personality_traits", traitInput);
                   setTraitInput("");
                 }}
-                className="inline-flex items-center gap-1 rounded-lg border border-[#E2DDD2] bg-[#FAF9F6] px-3 py-1.5 text-xs font-semibold text-[#141413] hover:bg-[#F0ECE1]"
+                className="g-btn-secondary inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold"
               >
                 <Plus className="h-3.5 w-3.5" /> Add
               </button>
@@ -302,7 +303,7 @@ export default function GremlinMaker({ gremlins, onLibraryRefresh, onTracesUpdat
           </div>
 
           <div>
-            <label className="mb-1.5 block text-xs font-semibold text-[#141413]">
+            <label className="mb-1.5 block text-xs font-bold">
               Focus Criteria (what it judges plans on, max 6)
             </label>
             <div className="flex flex-wrap gap-1.5">
@@ -313,10 +314,10 @@ export default function GremlinMaker({ gremlins, onLibraryRefresh, onTracesUpdat
                     key={crit}
                     type="button"
                     onClick={() => toggleTag("focus_criteria", crit)}
-                    className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition ${
+                    className={`rounded-lg border px-2.5 py-1 text-xs font-semibold transition ${
                       active
-                        ? "border-[#C96442] bg-[#FBF2EE] text-[#9A4227]"
-                        : "border-[#E2DDD2] bg-[#FAF9F6] text-[#5C5A54] hover:border-[#B8B2A6]"
+                        ? "g-badge-accent"
+                        : "border-[var(--g-border)] bg-[var(--g-surface-2)] text-[var(--g-text-secondary)] hover:border-[var(--g-accent)]"
                     }`}
                   >
                     {crit}
@@ -330,7 +331,7 @@ export default function GremlinMaker({ gremlins, onLibraryRefresh, onTracesUpdat
                 value={criterionInput}
                 onChange={(e) => setCriterionInput(e.target.value)}
                 placeholder="Custom criterion..."
-                className="flex-1 rounded-lg border border-[#E2DDD2] bg-[#FAF9F6] px-2.5 py-1.5 text-xs text-[#141413] focus:border-[#141413] focus:outline-none"
+                className="g-input flex-1 px-2.5 py-1.5 text-xs"
               />
               <button
                 type="button"
@@ -338,7 +339,7 @@ export default function GremlinMaker({ gremlins, onLibraryRefresh, onTracesUpdat
                   toggleTag("focus_criteria", criterionInput);
                   setCriterionInput("");
                 }}
-                className="inline-flex items-center gap-1 rounded-lg border border-[#E2DDD2] bg-[#FAF9F6] px-3 py-1.5 text-xs font-semibold text-[#141413] hover:bg-[#F0ECE1]"
+                className="g-btn-secondary inline-flex items-center gap-1 px-3 py-1.5 text-xs font-semibold"
               >
                 <Plus className="h-3.5 w-3.5" /> Add
               </button>
@@ -346,33 +347,23 @@ export default function GremlinMaker({ gremlins, onLibraryRefresh, onTracesUpdat
           </div>
 
           <div>
-            <label className="mb-1 block text-xs font-semibold text-[#141413]">
-              Extra Instructions
-            </label>
+            <label className="mb-1 block text-xs font-bold">Extra Instructions</label>
             <textarea
               rows={2}
               value={form.extra_instructions}
-              onChange={(e) =>
-                setForm({ ...form, extra_instructions: e.target.value })
-              }
+              onChange={(e) => setForm({ ...form, extra_instructions: e.target.value })}
               placeholder="Special rules this Gremlin should follow..."
-              className="w-full rounded-xl border border-[#E2DDD2] bg-[#FAF9F6] px-3 py-2 text-xs text-[#141413] focus:border-[#141413] focus:bg-white focus:outline-none"
+              className="g-input w-full px-3 py-2 text-xs"
             />
           </div>
 
           {validation && (
-            <div
-              className={`rounded-xl border p-3 text-xs ${
-                validation.allowed
-                  ? "border-[#BBF7D0] bg-[#F0FDF4] text-[#166534]"
-                  : "border-[#E8C5C5] bg-[#FDF2F2] text-[#991B1B]"
-              }`}
-            >
-              <div className="flex items-center gap-1.5 font-semibold">
+            <div className={`rounded-xl p-3 text-xs ${validation.allowed ? "g-badge-ok" : "g-badge-err"}`}>
+              <div className="flex items-center gap-1.5 font-bold">
                 {validation.allowed ? (
-                  <ShieldCheck className="h-4 w-4 text-[#16A34A]" />
+                  <ShieldCheck className="h-4 w-4" />
                 ) : (
-                  <ShieldAlert className="h-4 w-4 text-[#DC2626]" />
+                  <ShieldAlert className="h-4 w-4" />
                 )}
                 Guardrail Middleware: {validation.allowed ? "Passed" : "Blocked"}
               </div>
@@ -380,13 +371,13 @@ export default function GremlinMaker({ gremlins, onLibraryRefresh, onTracesUpdat
                 <div key={i} className="mt-1">&bull; {err}</div>
               ))}
               {validation.warnings?.map((warn, i) => (
-                <div key={i} className="mt-1 text-[#9A4227]">&#9888; {warn}</div>
+                <div key={i} className="mt-1 opacity-90">&#9888; {warn}</div>
               ))}
             </div>
           )}
 
           {error && (
-            <div className="rounded-xl border border-[#E8C5C5] bg-[#FDF2F2] p-3 text-xs text-[#991B1B]">
+            <div className="g-badge-err rounded-xl p-3 text-xs">
               {error}
             </div>
           )}
@@ -394,30 +385,26 @@ export default function GremlinMaker({ gremlins, onLibraryRefresh, onTracesUpdat
           <button
             type="submit"
             disabled={saving || (validation && !validation.allowed)}
-            className="w-full rounded-xl bg-[#141413] px-4 py-2.5 text-xs font-semibold text-white transition hover:bg-[#2C2C2A] disabled:cursor-not-allowed disabled:opacity-50"
+            className="g-btn-cta w-full px-4 py-2.5 text-xs font-bold disabled:cursor-not-allowed disabled:opacity-50"
           >
-            {saving
-              ? "Saving..."
-              : form.id
-              ? "Update Gremlin"
-              : "Save Gremlin to Library"}
+            {saving ? "Saving..." : form.id ? "Update Gremlin" : "Save Gremlin to Forge"}
           </button>
         </form>
       </section>
 
       {/* Right: Library & Sandbox Tester */}
       <section className="space-y-6 lg:col-span-7">
-        <div data-gremlin-guide="maker-library" className="rounded-2xl border border-[#E6E2D8] bg-white p-5">
+        <div data-gremlin-guide="maker-library" className="g-card p-5">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-            <h2 className="font-serif-display text-lg font-medium text-[#141413]">
-              Your Custom Gremlin Library ({userGremlins.length})
+            <h2 className="font-display text-lg font-bold">
+              Custom Forged Gremlins ({userGremlins.length})
             </h2>
-            <span className="text-xs text-[#6E6B63]">Reusable across any goal</span>
+            <span className="text-xs text-[var(--g-text-muted)]">Reusable across any mission</span>
           </div>
 
           {userGremlins.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-[#DFDAD0] bg-[#FAF9F6] p-6 text-center text-xs text-[#6E6B63]">
-              No custom Gremlins yet. Create one using the Gremlin Maker on the left.
+            <div className="g-panel-recessed border-dashed p-6 text-center text-xs text-[var(--g-text-muted)]">
+              No custom Gremlins forged yet. Craft one on the left!
             </div>
           ) : (
             <div className="space-y-2.5">
@@ -436,9 +423,9 @@ export default function GremlinMaker({ gremlins, onLibraryRefresh, onTracesUpdat
           )}
         </div>
 
-        <div className="rounded-2xl border border-[#E6E2D8] bg-white p-5">
-          <h2 className="mb-3 font-serif-display text-lg font-medium text-[#141413]">
-            Default Specialist Gremlins ({defaultGremlins.length})
+        <div className="g-card p-5">
+          <h2 className="font-display mb-3 text-lg font-bold">
+            Core Specialist Roster ({defaultGremlins.length})
           </h2>
           <div className="space-y-2.5">
             {defaultGremlins.map((g) => (
@@ -454,10 +441,10 @@ export default function GremlinMaker({ gremlins, onLibraryRefresh, onTracesUpdat
           </div>
         </div>
 
-        <div data-gremlin-guide="maker-sandbox" className="rounded-2xl border border-[#E6E2D8] bg-white p-5">
+        <div data-gremlin-guide="maker-sandbox" className="g-card p-5">
           <div className="flex items-center gap-2">
-            <FlaskConical className="h-4 w-4 text-[#C96442]" />
-            <h3 className="text-sm font-semibold text-[#141413]">
+            <FlaskConical className="h-4 w-4 text-[var(--g-accent)]" />
+            <h3 className="font-display text-sm font-bold">
               Sandbox Test Goal (used by &ldquo;Test&rdquo; buttons above)
             </h3>
           </div>
@@ -465,24 +452,24 @@ export default function GremlinMaker({ gremlins, onLibraryRefresh, onTracesUpdat
             type="text"
             value={testGoal}
             onChange={(e) => setTestGoal(e.target.value)}
-            className="mt-2.5 w-full rounded-xl border border-[#E2DDD2] bg-[#FAF9F6] px-3 py-2 text-xs text-[#141413] focus:border-[#141413] focus:bg-white focus:outline-none"
+            className="g-input mt-2.5 w-full px-3 py-2 text-xs"
           />
 
           {testResult && (
-            <div className="speech-pop mt-4 rounded-xl border border-[#E5E0D5] bg-[#FAF9F6] p-4 text-xs">
+            <div className="g-panel-recessed speech-pop mt-4 p-4 text-xs">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2.5">
                   <GremlinMascot slug={testResult.slug} gremlin={testResult} state="happy" size={56} />
-                  <span className="font-semibold text-[#141413]">
+                  <span className="font-display font-bold">
                     {testResult.name} Test Result
                   </span>
                 </div>
-                <span className="font-mono text-[#6E6B63]">
+                <span className="font-mono text-[var(--g-text-muted)]">
                   {testResult.latency_ms} ms &bull; {testResult.usage?.total_tokens ?? "?"} tokens
                 </span>
               </div>
-              <p className="mt-2 text-[#141413]">{testResult.analysis?.summary}</p>
-              <ul className="mt-2 list-disc pl-4 text-[#4A4842]">
+              <p className="mt-2 text-[var(--g-text)]">{testResult.analysis?.summary}</p>
+              <ul className="mt-2 list-disc pl-4 text-[var(--g-text-secondary)]">
                 {(testResult.analysis?.key_findings || []).map((f, i) => (
                   <li key={i}>{f}</li>
                 ))}
@@ -508,10 +495,8 @@ function GremlinLibraryCard({
 
   return (
     <div
-      className={`flex flex-wrap items-center justify-between gap-3 rounded-xl border p-3.5 transition ${
-        gremlin.is_active
-          ? "border-[#ECE8DF] bg-[#FAF9F6] hover:border-[#D4CFC3]"
-          : "border-[#ECE8DF] bg-[#FAF9F6]/40 opacity-60"
+      className={`g-panel-recessed flex flex-wrap items-center justify-between gap-3 p-3.5 transition ${
+        gremlin.is_active ? "hover:border-[var(--g-accent)]" : "opacity-55"
       }`}
     >
       <div className="flex min-w-0 flex-1 items-center gap-3">
@@ -520,17 +505,17 @@ function GremlinLibraryCard({
         </div>
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="text-sm font-semibold text-[#141413]">{gremlin.name}</span>
-            <span className="rounded-md border border-[#E2DDD2] bg-white px-1.5 py-0.5 text-[10px] font-medium text-[#5C5A54]">
-              {gremlin.source === "default" ? "Default" : "Custom"}
+            <span className="font-display text-sm font-bold">{gremlin.name}</span>
+            <span className="rounded-md border border-[var(--g-border)] bg-[var(--g-surface)] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[var(--g-text-muted)]">
+              {gremlin.source === "default" ? "Core" : "Custom"}
             </span>
           </div>
-          <p className="mt-1 text-xs text-[#4A4842]">{gremlin.role}</p>
+          <p className="mt-1 text-xs text-[var(--g-text-secondary)]">{gremlin.role}</p>
           <div className="mt-1.5 flex flex-wrap gap-1">
             {(gremlin.personality_traits || []).map((t) => (
               <span
                 key={t}
-                className="rounded border border-[#E2DDD2] bg-white px-1.5 py-0.5 text-[10px] text-[#3D3C38]"
+                className="rounded border border-[var(--g-border)] bg-[var(--g-surface)] px-1.5 py-0.5 text-[10px] text-[var(--g-text-secondary)]"
               >
                 {t}
               </span>
@@ -538,7 +523,7 @@ function GremlinLibraryCard({
             {(gremlin.focus_criteria || []).map((c) => (
               <span
                 key={c}
-                className="rounded border border-[#EED3C8] bg-[#FBF2EE] px-1.5 py-0.5 text-[10px] text-[#9A4227]"
+                className="g-badge-accent rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold"
               >
                 {c}
               </span>
@@ -552,7 +537,7 @@ function GremlinLibraryCard({
           type="button"
           onClick={onTest}
           disabled={isTesting}
-          className="inline-flex items-center gap-1 rounded-lg bg-[#141413] px-2.5 py-1.5 font-medium text-white hover:bg-[#2C2C2A] disabled:opacity-50"
+          className="g-btn-cta inline-flex items-center gap-1 px-2.5 py-1.5 font-semibold disabled:opacity-50"
         >
           <FlaskConical className="h-3.5 w-3.5" />
           {isTesting ? "Testing..." : "Test"}
@@ -560,7 +545,7 @@ function GremlinLibraryCard({
         <button
           type="button"
           onClick={onEdit}
-          className="inline-flex items-center gap-1 rounded-lg border border-[#E2DDD2] bg-white px-2.5 py-1.5 font-medium text-[#141413] hover:bg-[#F0ECE1]"
+          className="g-btn-secondary !bg-[var(--g-surface)] inline-flex items-center gap-1 px-2.5 py-1.5 font-semibold"
         >
           <Pencil className="h-3.5 w-3.5" />
           Edit
@@ -568,7 +553,7 @@ function GremlinLibraryCard({
         <button
           type="button"
           onClick={onToggle}
-          className="inline-flex items-center gap-1 rounded-lg border border-[#E2DDD2] bg-white px-2.5 py-1.5 font-medium text-[#5C5A54] hover:bg-[#F0ECE1]"
+          className="g-btn-secondary !bg-[var(--g-surface)] inline-flex items-center gap-1 px-2.5 py-1.5 font-semibold"
         >
           <Power className="h-3.5 w-3.5" />
           {gremlin.is_active ? "Disable" : "Enable"}
@@ -577,7 +562,7 @@ function GremlinLibraryCard({
           <button
             type="button"
             onClick={onDelete}
-            className="inline-flex items-center gap-1 rounded-lg border border-[#E8C5C5] bg-[#FDF2F2] px-2.5 py-1.5 font-medium text-[#991B1B] hover:bg-[#FCE6E6]"
+            className="g-badge-err inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 font-semibold transition hover:opacity-85"
           >
             <Trash2 className="h-3.5 w-3.5" />
             Delete

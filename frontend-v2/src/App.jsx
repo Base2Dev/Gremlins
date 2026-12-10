@@ -1,9 +1,11 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Activity,
-  MessageSquarePlus,
+  Check,
+  Palette,
   PanelLeft,
   PanelLeftClose,
+  Plus,
   RefreshCw,
   Wrench,
 } from "lucide-react";
@@ -12,10 +14,13 @@ import GoalPlanner from "./components/GoalPlanner";
 import GremlinMaker from "./components/GremlinMaker";
 import MiddlewareInspector from "./components/MiddlewareInspector";
 import GremlinGuideCompanion from "./components/GremlinGuideCompanion";
+import { getInitialTheme, THEME_STORAGE_KEY, UI_THEMES } from "./uiThemes";
 
 export default function App() {
   const [activeTab, setActiveTab] = useState("planner");
   const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [themeId, setThemeId] = useState(getInitialTheme);
+  const [themeOpen, setThemeOpen] = useState(false);
 
   const [health, setHealth] = useState(null);
   const [healthError, setHealthError] = useState(null);
@@ -25,6 +30,27 @@ export default function App() {
 
   const [selectedSessionId, setSelectedSessionId] = useState(null);
   const [newChatCounter, setNewChatCounter] = useState(0);
+
+  const themeMenuRef = useRef(null);
+
+  useEffect(() => {
+    document.documentElement.setAttribute("data-theme", themeId);
+    try {
+      localStorage.setItem(THEME_STORAGE_KEY, themeId);
+    } catch {
+      // ignore storage errors
+    }
+  }, [themeId]);
+
+  useEffect(() => {
+    const onPointerDown = (e) => {
+      if (themeMenuRef.current && !themeMenuRef.current.contains(e.target)) {
+        setThemeOpen(false);
+      }
+    };
+    window.addEventListener("pointerdown", onPointerDown);
+    return () => window.removeEventListener("pointerdown", onPointerDown);
+  }, []);
 
   const checkHealth = async () => {
     try {
@@ -82,25 +108,35 @@ export default function App() {
     setSelectedSessionId(sessionId);
   };
 
+  const currentTheme = UI_THEMES.find((t) => t.id === themeId) || UI_THEMES[0];
+
   return (
-    <div className="flex min-h-screen bg-[#FAF9F6] text-[#141413]">
-      {/* Claude / Gemini Style Collapsible Left Sidebar */}
+    <div className="flex min-h-screen bg-[var(--g-bg)] text-[var(--g-text)]">
+      {/* Clean Collapsible Left Sidebar */}
       <aside
-        className={`fixed inset-y-0 left-0 z-40 flex w-64 flex-col border-r border-[#E6E2D8] bg-[#F5F3EE] transition-transform duration-200 md:static md:translate-x-0 ${
+        style={{ backgroundColor: "var(--g-sidebar)" }}
+        className={`fixed inset-y-0 left-0 z-40 flex w-60 flex-col border-r border-[var(--g-border)] transition-transform duration-200 md:static md:translate-x-0 ${
           sidebarOpen ? "translate-x-0" : "-translate-x-full md:hidden"
         }`}
       >
-        {/* Sidebar Top Brand & Collapse */}
         <div className="flex items-center justify-between px-4 py-3.5">
           <button
             type="button"
             onClick={handleStartNewGoal}
             className="flex items-center gap-2 text-left"
           >
-            <span className="flex h-6 w-6 items-center justify-center rounded-md bg-[#C96442] text-xs font-bold text-white">
-              G
+            <span
+              className="flex h-6 w-6 items-center justify-center rounded-lg"
+              style={{
+                backgroundColor: "var(--g-accent)",
+                color: "var(--g-accent-fg)",
+              }}
+            >
+              <svg viewBox="0 0 24 24" className="h-4 w-4" fill="currentColor">
+                <path d="M4.5 8.5L2 5l5.2 1.4A7.8 7.8 0 0 1 12 5c1.8 0 3.5.5 4.8 1.4L22 5l-2.5 3.5c.9 1.3 1.5 2.9 1.5 4.7 0 4.3-3.8 7.3-9 7.3s-9-3-9-7.3c0-1.8.6-3.4 1.5-4.7zm4.3 3.3a1.7 1.7 0 1 0 0 3.4 1.7 1.7 0 0 0 0-3.4zm6.4 0a1.7 1.7 0 1 0 0 3.4 1.7 1.7 0 0 0 0-3.4z" />
+              </svg>
             </span>
-            <span className="font-serif-display text-lg font-medium tracking-tight text-[#141413]">
+            <span className="font-display text-base font-bold tracking-tight">
               Gremlin
             </span>
           </button>
@@ -108,48 +144,48 @@ export default function App() {
           <button
             type="button"
             onClick={() => setSidebarOpen(false)}
-            className="rounded-lg p-1.5 text-[#6E6B63] hover:bg-[#EAE6DC] hover:text-[#141413]"
+            className="rounded-lg p-1.5 text-[var(--g-text-muted)] hover:bg-[var(--g-surface-hover)] hover:text-[var(--g-text)]"
             title="Close sidebar"
           >
             <PanelLeftClose className="h-4 w-4" />
           </button>
         </div>
 
-        {/* Primary Action: + New Goal */}
-        <div className="px-3 pb-3" data-gremlin-guide="sidebar-new-goal">
+        {/* New Goal */}
+        <div className="px-3 pb-2" data-gremlin-guide="sidebar-new-goal">
           <button
             type="button"
             onClick={handleStartNewGoal}
-            className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold transition ${
+            className={`flex w-full items-center gap-2 rounded-xl px-3 py-2 text-xs font-semibold transition ${
               activeTab === "planner" && !selectedSessionId
-                ? "bg-[#EAE6DC] text-[#141413]"
-                : "text-[#3D3C38] hover:bg-[#EAE6DC]/70 hover:text-[#141413]"
+                ? "bg-[var(--g-surface)] text-[var(--g-text)] shadow-2xs"
+                : "text-[var(--g-text-secondary)] hover:bg-[var(--g-surface-hover)] hover:text-[var(--g-text)]"
             }`}
           >
-            <span className="flex h-5 w-5 items-center justify-center rounded-full bg-[#C96442] text-white">
-              <MessageSquarePlus className="h-3 w-3" />
-            </span>
+            <Plus className="h-4 w-4 text-[var(--g-accent)]" />
             New goal
           </button>
         </div>
 
-        {/* Workspace Navigation */}
-        <div className="space-y-0.5 px-3 pb-4">
+        {/* Navigation */}
+        <div className="space-y-0.5 px-3 pb-3">
           <button
             type="button"
             data-gremlin-guide="sidebar-maker"
             onClick={() => setActiveTab("maker")}
             className={`flex w-full items-center justify-between rounded-xl px-3 py-2 text-xs font-medium transition ${
               activeTab === "maker"
-                ? "bg-[#EAE6DC] font-semibold text-[#141413]"
-                : "text-[#5C5A54] hover:bg-[#EAE6DC]/60 hover:text-[#141413]"
+                ? "bg-[var(--g-surface)] font-semibold text-[var(--g-text)] shadow-2xs"
+                : "text-[var(--g-text-secondary)] hover:bg-[var(--g-surface-hover)] hover:text-[var(--g-text)]"
             }`}
           >
-            <span className="inline-flex items-center gap-2.5">
+            <span className="inline-flex items-center gap-2">
               <Wrench className="h-3.5 w-3.5" />
               Gremlin Maker
             </span>
-            <span className="font-mono text-[11px] text-[#7B7870]">{gremlins.length}</span>
+            <span className="font-mono text-[11px] text-[var(--g-text-muted)]">
+              {gremlins.length}
+            </span>
           </button>
 
           <button
@@ -158,23 +194,25 @@ export default function App() {
             onClick={() => setActiveTab("middleware")}
             className={`flex w-full items-center justify-between rounded-xl px-3 py-2 text-xs font-medium transition ${
               activeTab === "middleware"
-                ? "bg-[#EAE6DC] font-semibold text-[#141413]"
-                : "text-[#5C5A54] hover:bg-[#EAE6DC]/60 hover:text-[#141413]"
+                ? "bg-[var(--g-surface)] font-semibold text-[var(--g-text)] shadow-2xs"
+                : "text-[var(--g-text-secondary)] hover:bg-[var(--g-surface-hover)] hover:text-[var(--g-text)]"
             }`}
           >
-            <span className="inline-flex items-center gap-2.5">
+            <span className="inline-flex items-center gap-2">
               <Activity className="h-3.5 w-3.5" />
               Audit &amp; API
             </span>
-            <span className="font-mono text-[11px] text-[#7B7870]">{traces.length}</span>
+            <span className="font-mono text-[11px] text-[var(--g-text-muted)]">
+              {traces.length}
+            </span>
           </button>
         </div>
 
-        {/* Recents List */}
+        {/* Recents */}
         <div className="flex-1 overflow-y-auto px-3" data-gremlin-guide="sidebar-recents">
           {sessions.length > 0 && (
             <div>
-              <div className="px-3 pb-1.5 text-[11px] font-medium text-[#8C887F]">
+              <div className="px-3 pb-1.5 text-[11px] font-medium text-[var(--g-text-muted)]">
                 Recents
               </div>
               <div className="space-y-0.5">
@@ -187,8 +225,8 @@ export default function App() {
                       onClick={() => handleSelectSession(s.id)}
                       className={`block w-full truncate rounded-lg px-3 py-1.5 text-left text-xs transition ${
                         isCurrent
-                          ? "bg-[#EAE6DC] font-medium text-[#141413]"
-                          : "text-[#5C5A54] hover:bg-[#EAE6DC]/60 hover:text-[#141413]"
+                          ? "bg-[var(--g-surface)] font-semibold text-[var(--g-text)]"
+                          : "text-[var(--g-text-secondary)] hover:bg-[var(--g-surface-hover)] hover:text-[var(--g-text)]"
                       }`}
                       title={s.goal_text}
                     >
@@ -201,19 +239,19 @@ export default function App() {
           )}
         </div>
 
-        {/* Sidebar Footer: Status & Sync */}
-        <div className="border-t border-[#E6E2D8] p-3" data-gremlin-guide="sidebar-status">
-          <div className="flex items-center justify-between gap-2 rounded-xl px-2 py-1.5 text-[11px]">
+        {/* Footer Status */}
+        <div className="border-t border-[var(--g-border)] p-3" data-gremlin-guide="sidebar-status">
+          <div className="flex items-center justify-between gap-2 px-2 py-1 text-[11px]">
             {health ? (
               <div className="flex min-w-0 items-center gap-2">
-                <span className="h-2 w-2 shrink-0 rounded-full bg-[#16A34A]" />
-                <span className="truncate font-medium text-[#3D3C38]" title={health.default_model}>
+                <span className="h-2 w-2 shrink-0 rounded-full bg-emerald-500" />
+                <span className="truncate font-mono text-[11px] text-[var(--g-text-secondary)]" title={health.default_model}>
                   {health.default_model}
                 </span>
               </div>
             ) : (
-              <div className="flex min-w-0 items-center gap-2 text-[#B91C1C]">
-                <span className="h-2 w-2 shrink-0 rounded-full bg-[#DC2626]" />
+              <div className="flex min-w-0 items-center gap-2 text-rose-500">
+                <span className="h-2 w-2 shrink-0 rounded-full bg-rose-500" />
                 <span className="truncate">{healthError || "Offline"}</span>
               </div>
             )}
@@ -226,7 +264,7 @@ export default function App() {
                 loadTraces();
                 loadSessions();
               }}
-              className="rounded-lg p-1 text-[#6E6B63] hover:bg-[#EAE6DC] hover:text-[#141413]"
+              className="rounded-lg p-1 text-[var(--g-text-muted)] hover:bg-[var(--g-surface-hover)] hover:text-[var(--g-text)]"
               title="Sync"
             >
               <RefreshCw className="h-3.5 w-3.5" />
@@ -237,35 +275,83 @@ export default function App() {
 
       {/* Main Content Area */}
       <div className="flex min-w-0 flex-1 flex-col">
-        {/* Quiet Top Chrome Bar */}
-        <header className="sticky top-0 z-30 flex h-12 items-center justify-between bg-[#FAF9F6]/90 px-4 backdrop-blur-sm">
+        {/* Minimal Quiet Top Bar with Theme Switcher */}
+        <header className="sticky top-0 z-30 flex h-12 items-center justify-between px-4">
           <div className="flex items-center gap-2.5">
             {!sidebarOpen && (
               <button
                 type="button"
                 onClick={() => setSidebarOpen(true)}
-                className="rounded-lg p-1.5 text-[#6E6B63] hover:bg-[#EFECE4] hover:text-[#141413]"
+                className="rounded-lg p-1.5 text-[var(--g-text-muted)] hover:bg-[var(--g-surface-2)] hover:text-[var(--g-text)]"
                 title="Open sidebar"
               >
                 <PanelLeft className="h-4 w-4" />
               </button>
             )}
-            <span className="text-xs font-medium text-[#6E6B63]">
+            <span className="text-xs font-medium text-[var(--g-text-muted)]">
               {activeTab === "planner"
                 ? selectedSessionId
                   ? "Goal Session"
-                  : "New Goal"
+                  : ""
                 : activeTab === "maker"
-                ? "Gremlin Maker & Library"
-                : "Middleware & API Inspector"}
+                ? "Gremlin Maker"
+                : "Audit & API"}
             </span>
           </div>
 
-          {health?.fallback_providers?.length > 0 && (
-            <span className="hidden rounded-full border border-[#E6E2D8] bg-[#F5F3EE] px-2.5 py-0.5 text-[11px] text-[#6E6B63] sm:inline-block">
-              Fallback: {health.fallback_providers.join(" → ")}
-            </span>
-          )}
+          {/* Subtle Theme Picker */}
+          <div className="relative" ref={themeMenuRef} data-gremlin-guide="theme-switcher">
+            <button
+              type="button"
+              onClick={() => setThemeOpen((v) => !v)}
+              className="g-btn-secondary inline-flex items-center gap-2 !rounded-full px-3 py-1 text-xs font-medium"
+              title="Change theme"
+            >
+              <span
+                className="h-2.5 w-2.5 rounded-full"
+                style={{ backgroundColor: currentTheme.swatches[1] }}
+              />
+              <Palette className="h-3.5 w-3.5 text-[var(--g-text-muted)] sm:hidden" />
+              <span className="hidden sm:inline">{currentTheme.name}</span>
+            </button>
+
+            {themeOpen && (
+              <div className="g-float-popover speech-pop absolute right-0 mt-2 w-52 p-1.5 z-50">
+                {UI_THEMES.map((t) => {
+                  const active = t.id === themeId;
+                  return (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={() => {
+                        setThemeId(t.id);
+                        setThemeOpen(false);
+                      }}
+                      className={`flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-xs transition ${
+                        active
+                          ? "bg-[var(--g-accent-soft)] font-semibold text-[var(--g-text)]"
+                          : "text-[var(--g-text-secondary)] hover:bg-[var(--g-surface-2)] hover:text-[var(--g-text)]"
+                      }`}
+                    >
+                      <span className="flex items-center gap-2">
+                        <span className="flex -space-x-1">
+                          {t.swatches.slice(0, 2).map((hex, i) => (
+                            <span
+                              key={i}
+                              className="h-3 w-3 rounded-full border border-black/15"
+                              style={{ backgroundColor: hex }}
+                            />
+                          ))}
+                        </span>
+                        <span>{t.name}</span>
+                      </span>
+                      {active && <Check className="h-3.5 w-3.5 text-[var(--g-accent)]" />}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
         </header>
 
         {/* Active View */}
@@ -285,7 +371,7 @@ export default function App() {
           )}
 
           {activeTab === "maker" && (
-            <div className="mx-auto w-full max-w-6xl px-4 py-6 sm:px-6">
+            <div className="mx-auto w-full max-w-6xl px-4 py-5 sm:px-6">
               <GremlinMaker
                 gremlins={gremlins}
                 onLibraryRefresh={loadGremlins}
@@ -295,14 +381,14 @@ export default function App() {
           )}
 
           {activeTab === "middleware" && (
-            <div className="mx-auto w-full max-w-6xl px-4 py-6 sm:px-6">
+            <div className="mx-auto w-full max-w-6xl px-4 py-5 sm:px-6">
               <MiddlewareInspector traces={traces} onRefresh={loadTraces} />
             </div>
           )}
         </main>
       </div>
 
-      {/* Persistent Full-Time 3D Interactive Guide Companion */}
+      {/* Only the 3D Guide Gremlin is active persistently at startup */}
       <GremlinGuideCompanion activeTab={activeTab} />
     </div>
   );
