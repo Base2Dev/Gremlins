@@ -274,9 +274,9 @@ class SynthesizedPlanLLM(BaseModel):
 
 
 class PlanSynthesisLLMOutput(BaseModel):
-    goal_category: Literal["travel", "learning", "project", "general"] = Field(
+    goal_category: Literal["travel", "learning", "project", "local", "general"] = Field(
         default="general",
-        description="'travel' for trips/places, 'learning' for study/coding/skills, 'project' for builds/business, else 'general'",
+        description="'travel' for trips/places, 'local' for nearby restaurants/delivery/cafes/local spots, 'learning' for study/coding/skills, 'project' for builds/business, else 'general'",
     )
     plans: list[SynthesizedPlanLLM] = Field(min_length=3, max_length=4)
     coordinator_note: str = Field(default="", description="1 short sentence coordinator summary")
@@ -343,6 +343,10 @@ class FollowUpQuestionsRequest(BaseModel):
     assumptions: list[str] = Field(default_factory=list)
     team: list[TeamMemberSelection] | None = None
     target_gremlin_slugs: list[str] | None = None
+    mode: Literal["llm", "branch_check"] = Field(
+        default="llm",
+        description="'branch_check' runs instant conditional branch checks only; 'llm' evaluates deeper follow-ups",
+    )
 
 
 class MCDAWeightsRequest(BaseModel):
@@ -356,6 +360,10 @@ class MCDAWeightsRequest(BaseModel):
 
 class RoadmapGenerateRequest(BaseModel):
     plan_id: str
+
+
+class SessionRenameRequest(BaseModel):
+    goal_text: str = Field(..., min_length=1, max_length=2000)
 
 
 class TaskToggleRequest(BaseModel):

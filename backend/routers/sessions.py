@@ -24,6 +24,7 @@ from gremlins.schemas import (
     MCDAWeightsRequest,
     RoadmapGenerateRequest,
     SessionIntakeRequest,
+    SessionRenameRequest,
     SessionUpdateSetupRequest,
     TaskToggleRequest,
 )
@@ -112,6 +113,36 @@ def get_session(session_id: str, db: Session = Depends(get_db)) -> dict[str, Any
     if row is None:
         raise HTTPException(status_code=404, detail="Session not found.")
     return {"session": _serialize_session(row)}
+
+
+@router.patch("/{session_id}")
+def rename_session(
+    session_id: str,
+    payload: SessionRenameRequest,
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Rename an existing goal planning session."""
+    row = db.get(GoalSessionRecord, session_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="Session not found.")
+    cleaned = payload.goal_text.strip()
+    if not cleaned:
+        raise HTTPException(status_code=400, detail="Session title cannot be empty.")
+    row.goal_text = cleaned
+    db.commit()
+    db.refresh(row)
+    return {"session": _serialize_session(row)}
+
+
+@router.delete("/{session_id}")
+def delete_session(session_id: str, db: Session = Depends(get_db)) -> dict[str, Any]:
+    """Delete a goal planning session from recents."""
+    row = db.get(GoalSessionRecord, session_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="Session not found.")
+    db.delete(row)
+    db.commit()
+    return {"deleted": True, "id": session_id}
 
 
 @router.post("/intake", status_code=201)
@@ -283,6 +314,7 @@ async def generate_follow_up_questions(
             target_gremlin_slugs=payload.target_gremlin_slugs,
             provider=provider,
             model=row.model_name,
+            mode=payload.mode,
         )
 
         prev_assessment = dict(row.specificity_assessment or {})

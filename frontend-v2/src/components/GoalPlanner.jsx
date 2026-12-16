@@ -1,11 +1,17 @@
 import { useEffect, useRef, useState } from "react";
 import {
   ArrowUp,
+  BookOpen,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
   Clock,
   Coins,
+  ExternalLink,
+  Globe,
+  MapPin,
+  MessageSquare,
+  PlayCircle,
   Plus,
   Rocket,
   SlidersHorizontal,
@@ -62,6 +68,7 @@ export default function GoalPlanner({
   gremlins,
   selectedSessionId,
   newChatCounter,
+  renamedTitleOverride,
   onSessionCreated,
   onLibraryRefresh,
   onTracesUpdated,
@@ -78,7 +85,10 @@ export default function GoalPlanner({
   const [team, setTeam] = useState([]);
   const [weights, setWeights] = useState(null);
 
-  const [busyStep, setBusyStep] = useState(null); // intake | analyze | rank | roadmap
+  const [busyStep, setBusyStep] = useState(null); // intake | questions | analyze | rank | roadmap
+  const [buildingPlanId, setBuildingPlanId] = useState(null);
+  const [locating, setLocating] = useState(false);
+  const [followupNotice, setFollowupNotice] = useState(null);
   const [squadConfirmed, setSquadConfirmed] = useState(false);
   const [showStandby, setShowStandby] = useState(false);
   const [showSetupInResults, setShowSetupInResults] = useState(false);
@@ -108,6 +118,9 @@ export default function GoalPlanner({
       setContextTab("questions");
       setActiveQIndex(0);
       setResultTab("plans");
+      setFollowupNotice(null);
+      setBuildingPlanId(null);
+      setShowWeights(false);
       setError(null);
       setExpandedAgent(null);
       setGoalInput("");
@@ -135,6 +148,14 @@ export default function GoalPlanner({
       cancelled = true;
     };
   }, [selectedSessionId]);
+
+  useEffect(() => {
+    if (!renamedTitleOverride) return;
+    if (session?.id === renamedTitleOverride.id) {
+      setSession((prev) => (prev ? { ...prev, goal_text: renamedTitleOverride.title } : prev));
+      setActiveGoalText(renamedTitleOverride.title);
+    }
+  }, [renamedTitleOverride]);
 
   const syncFromSession = (sess, triggerPop = false) => {
     setSession(sess);
@@ -206,13 +227,129 @@ export default function GoalPlanner({
     return data.session;
   };
 
-  const handleConfirmAndRun = async () => {
+  const isLocationQuestion = (q) => {
+    if (!q) return false;
+    const id = String(q.id || "").toLowerCase();
+    const text = String(q.question || "").toLowerCase();
+    return (
+      id.includes("location") ||
+      id.includes("city") ||
+      id.includes("area") ||
+      id.includes("origin") ||
+      text.includes("located") ||
+      text.includes("city") ||
+      text.includes("neighborhood")
+    );
+  };
+
+  const handleDetectArea = (questionId) => {
+    if (!navigator?.geolocation || locating) {
+      setError("Browser location is unavailable — please type your city or area.");
+      return;
+    }
+    setLocating(true);
+    setError(null);
+    navigator.geolocation.getCurrentPosition(
+      async (pos) => {
+        try {
+          const { latitude, longitude } = pos.coords;
+          const { data } = await apiRequest(
+            `/api/location/reverse?lat=${encodeURIComponent(latitude)}&lon=${encodeURIComponent(longitude)}`
+          );
+          const label = data?.location?.short_label || data?.location?.display_name;
+          if (label) {
+            setAnswers((prev) => ({ ...prev, [questionId]: label }));
+          }
+        } catch (err) {
+          setError(err.message);
+        } finally {
+          setLocating(false);
+        }
+      },
+      () => {
+        setLocating(false);
+        setError("Location permission denied — please type your city or neighborhood.");
+      },
+      { enableHighAccuracy: false, timeout: 6000 }
+    );
+  };
+
+  const handleAskMoreQuestions = async ({ reopenSetup = false } = {}) => {
     if (!session || busyStep) return;
+    if (reopenSetup) setShowSetupInResults(true);
+    setBusyStep("questions");
+    setError(null);
+    setFollowupNotice(null);
+    const prevLen = (session.context_questions || []).length;
+    try {
+      const { data } = await apiRequest(`/api/sessions/${session.id}/questions`, {
+        method: "POST",
+        body: JSON.stringify({
+          context_answers: answers,
+          assumptions,
+          team,
+          mode: "llm",
+        }),
+      });
+      syncFromSession(data.session, false);
+      onTracesUpdated?.();
+      const added = data.new_questions || [];
+      setContextTab("questions");
+      if (added.length > 0) {
+        setActiveQIndex(prevLen);
+        setFollowupNotice(`Added ${added.length} sharper follow-up ${added.length === 1 ? "question" : "questions"} based on your answers.`);
+      } else {
+        setFollowupNotice(
+          data.session?.specificity_assessment?.readiness_summary ||
+            "Your answers already cover everything needed."
+        );
+      }
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusyStep(null);
+    }
+  };
+
+  const handleConfirmAndRun = async (answersOverride = null) => {
+    if (!session || busyStep) return;
+    const currentAnswers =
+      answersOverride && typeof answersOverride === "object" && !("nativeEvent" in answersOverride)
+        ? answersOverride
+        : answers;
+    setError(null);
+    setFollowupNotice(null);
+
+    const prevLen = (session.context_questions || []).length;
+    try {
+      // Instant (<10ms, zero-LLM) conditional branch check: e.g. ask location if Order/Go out was picked.
+      const { data: branchData } = await apiRequest(`/api/sessions/${session.id}/questions`, {
+        method: "POST",
+        body: JSON.stringify({
+          context_answers: currentAnswers,
+          assumptions,
+          team,
+          mode: "branch_check",
+        }),
+      });
+      const branchAdded = branchData.new_questions || [];
+      if (branchAdded.length > 0) {
+        syncFromSession(branchData.session, false);
+        setContextTab("questions");
+        setActiveQIndex(prevLen);
+        setFollowupNotice(
+          branchAdded[0]?.why_it_matters || "One quick detail needed before generating your options."
+        );
+        return;
+      }
+    } catch {
+      // Non-blocking: proceed to analysis if branch check fails
+    }
+
     setSquadConfirmed(true);
     setBusyStep("analyze");
-    setError(null);
     try {
-      await saveSetup();
+      await saveSetup(team, currentAnswers, assumptions);
       const { data } = await apiRequest(`/api/sessions/${session.id}/analyze`, {
         method: "POST",
       });
@@ -251,6 +388,7 @@ export default function GoalPlanner({
   const handleGenerateRoadmap = async (planId) => {
     if (!session || busyStep) return;
     setBusyStep("roadmap");
+    setBuildingPlanId(planId);
     setError(null);
     try {
       const { data } = await apiRequest(`/api/sessions/${session.id}/roadmap`, {
@@ -264,6 +402,7 @@ export default function GoalPlanner({
       setError(err.message);
     } finally {
       setBusyStep(null);
+      setBuildingPlanId(null);
     }
   };
 
@@ -427,7 +566,7 @@ export default function GoalPlanner({
   const questions = session?.context_questions || [];
   const safeQIndex = Math.min(activeQIndex, Math.max(0, questions.length - 1));
   const activeQuestion = questions[safeQIndex];
-  const answeredCount = Object.values(answers).filter((v) => String(v || "").trim()).length;
+  const answeredCount = questions.filter((q) => String(answers[q.id] || "").trim()).length;
   const showSetupPanel = session && (!hasPlans || showSetupInResults || busyStep === "analyze");
 
   return (
@@ -685,6 +824,11 @@ export default function GoalPlanner({
 
               {contextTab === "questions" && activeQuestion && (
                 <div>
+                  {followupNotice && (
+                    <div className="mb-2 rounded-lg border border-[#E5E0D5] bg-white px-2.5 py-1.5 text-[11px] text-[#4A4842]">
+                      {followupNotice}
+                    </div>
+                  )}
                   <div className="flex flex-wrap items-baseline justify-between gap-2">
                     <span className="text-xs font-semibold text-[#141413]">
                       {activeQuestion.question}
@@ -701,18 +845,37 @@ export default function GoalPlanner({
                       const selected = answers[activeQuestion.id] === pick;
                       return (
                         <button
-                          key={pick}
+                          key={`${activeQuestion.id}-${pick}`}
                           type="button"
-                          onClick={() => {
+                          onClick={(e) => {
+                            const nextVal = selected ? "" : pick;
                             setAnswers((prev) => ({
                               ...prev,
-                              [activeQuestion.id]: selected ? "" : pick,
+                              [activeQuestion.id]: nextVal,
                             }));
                             if (!selected && safeQIndex < questions.length - 1) {
+                              e.currentTarget.blur();
                               setTimeout(
                                 () => setActiveQIndex((i) => Math.min(questions.length - 1, i + 1)),
                                 180
                               );
+                            }
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") {
+                              e.preventDefault();
+                              const nextAnswers = selected
+                                ? answers
+                                : { ...answers, [activeQuestion.id]: pick };
+                              if (!selected) {
+                                setAnswers(nextAnswers);
+                              }
+                              e.currentTarget.blur();
+                              if (safeQIndex < questions.length - 1) {
+                                setActiveQIndex((i) => Math.min(questions.length - 1, i + 1));
+                              } else {
+                                handleConfirmAndRun(nextAnswers);
+                              }
                             }
                           }}
                           className={`rounded-full border px-3 py-1 text-xs font-medium transition ${
@@ -735,9 +898,36 @@ export default function GoalPlanner({
                       onChange={(e) =>
                         setAnswers((prev) => ({ ...prev, [activeQuestion.id]: e.target.value }))
                       }
-                      placeholder="Or type custom..."
-                      className="min-w-[150px] flex-1 rounded-full border border-[#E2DDD2] bg-white px-3 py-1 text-xs text-[#141413] placeholder-[#9E9A90] focus:border-[#141413] focus:outline-none"
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          if (!String(answers[activeQuestion.id] || "").trim()) return;
+                          if (safeQIndex < questions.length - 1) {
+                            setActiveQIndex((i) => Math.min(questions.length - 1, i + 1));
+                          } else {
+                            handleConfirmAndRun();
+                          }
+                        }
+                      }}
+                      placeholder={
+                        isLocationQuestion(activeQuestion)
+                          ? "e.g. F-7 Islamabad, Clifton Karachi..."
+                          : "Or type custom & press Enter..."
+                      }
+                      className="min-w-[170px] flex-1 rounded-full border border-[#E2DDD2] bg-white px-3 py-1 text-xs text-[#141413] placeholder-[#9E9A90] focus:border-[#141413] focus:outline-none"
                     />
+                    {isLocationQuestion(activeQuestion) && (
+                      <button
+                        type="button"
+                        onClick={() => handleDetectArea(activeQuestion.id)}
+                        disabled={locating}
+                        className="inline-flex items-center gap-1 rounded-full border border-[#E2DDD2] bg-white px-3 py-1 text-xs font-medium text-[#3D3C38] transition hover:border-[#141413] hover:text-[#141413] disabled:opacity-50"
+                        title="Detect approximate city/neighborhood via OpenStreetMap"
+                      >
+                        <MapPin className="h-3 w-3 text-[#C96442]" />
+                        {locating ? "Locating..." : "Use my area"}
+                      </button>
+                    )}
                   </div>
                 </div>
               )}
@@ -793,19 +983,67 @@ export default function GoalPlanner({
                   </div>
                 </div>
               )}
+
+              {/* Optional User Notes / Forgotten Preferences */}
+              <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-[#ECE8DF] pt-2.5">
+                <span className="text-[11px] font-medium text-[#6E6B63]">
+                  Anything else? <span className="text-[#9E9A90]">(optional)</span>
+                </span>
+                <input
+                  type="text"
+                  value={answers.additional_notes || ""}
+                  onChange={(e) =>
+                    setAnswers((prev) => ({ ...prev, additional_notes: e.target.value }))
+                  }
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      handleConfirmAndRun();
+                    }
+                  }}
+                  placeholder="Add any preference or detail you forgot to mention..."
+                  className="min-w-[220px] flex-1 rounded-full border border-[#E2DDD2] bg-white px-3 py-1 text-xs text-[#141413] placeholder-[#9E9A90] focus:border-[#141413] focus:outline-none"
+                />
+                {Boolean(String(answers.additional_notes || "").trim()) && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setAnswers((prev) => {
+                        const next = { ...prev };
+                        delete next.additional_notes;
+                        return next;
+                      })
+                    }
+                    className="rounded-full p-1 text-[#8C887F] hover:bg-[#EAE6DC] hover:text-[#141413]"
+                    title="Clear extra note"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                )}
+              </div>
             </div>
           )}
 
           {/* Action Footer */}
           <div className="mt-3.5 flex flex-wrap items-center justify-between gap-3">
-            <button
-              type="button"
-              onClick={() => saveSetup()}
-              disabled={!!busyStep}
-              className="text-xs font-medium text-[#6E6B63] underline-offset-2 hover:text-[#141413] hover:underline"
-            >
-              Save draft
-            </button>
+            <div className="flex items-center gap-4">
+              <button
+                type="button"
+                onClick={() => saveSetup()}
+                disabled={!!busyStep}
+                className="text-xs font-medium text-[#6E6B63] underline-offset-2 hover:text-[#141413] hover:underline"
+              >
+                Save draft
+              </button>
+              <button
+                type="button"
+                onClick={() => handleAskMoreQuestions()}
+                disabled={!!busyStep}
+                className="text-xs font-medium text-[#6E6B63] underline-offset-2 hover:text-[#141413] hover:underline disabled:opacity-50"
+              >
+                {busyStep === "questions" ? "Thinking of follow-ups..." : "Want a more specific answer?"}
+              </button>
+            </div>
 
             <button
               type="button"
@@ -879,6 +1117,14 @@ export default function GoalPlanner({
                     ? "TOPSIS agrees #1"
                     : "TOPSIS differs"}
                 </span>
+                <button
+                  type="button"
+                  onClick={() => handleAskMoreQuestions({ reopenSetup: true })}
+                  disabled={!!busyStep}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-[#E2DDD2] bg-white px-3 py-1.5 text-xs font-medium text-[#141413] transition hover:bg-[#FAF9F6] disabled:opacity-50"
+                >
+                  {busyStep === "questions" ? "Asking..." : "Get more specific"}
+                </button>
                 <button
                   type="button"
                   onClick={() => setShowWeights((v) => !v)}
@@ -991,7 +1237,40 @@ export default function GoalPlanner({
                           )}
                         </div>
                         <p className="mt-0.5 text-xs leading-snug text-[#4A4842]">{plan.tagline}</p>
+                        {(plan.destination_or_focus || plan.distance_or_effort) && (
+                          <p className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-[#6E6B63]">
+                            {plan.destination_or_focus && <span>{plan.destination_or_focus}</span>}
+                            {plan.destination_or_focus && plan.distance_or_effort && <span>&bull;</span>}
+                            {plan.distance_or_effort && <span>{plan.distance_or_effort}</span>}
+                          </p>
+                        )}
                       </div>
+
+                      {(plan.photos || []).length > 0 && (
+                        <div
+                          className={`grid gap-1.5 ${
+                            plan.photos.length === 1 ? "grid-cols-1" : "grid-cols-2"
+                          }`}
+                        >
+                          {plan.photos.slice(0, 2).map((photo, pIdx) => (
+                            <a
+                              key={pIdx}
+                              href={photo.url}
+                              target="_blank"
+                              rel="noreferrer"
+                              title={photo.caption || plan.title}
+                              className="block overflow-hidden rounded-lg border border-[#ECE8DF]"
+                            >
+                              <img
+                                src={photo.url}
+                                alt={photo.caption || plan.title}
+                                className="h-24 w-full object-cover"
+                                loading="lazy"
+                              />
+                            </a>
+                          ))}
+                        </div>
+                      )}
 
                       <div className="grid grid-cols-2 gap-2 text-xs">
                         <div className="rounded-lg bg-[#FAF9F6] p-2">
@@ -1026,6 +1305,27 @@ export default function GoalPlanner({
                           </ul>
                         </div>
                       </div>
+
+                      {(plan.recommended_resources || []).length > 0 && (
+                        <div className="space-y-1 border-t border-[#F0ECE1] pt-2">
+                          {plan.recommended_resources.slice(0, 4).map((res, rIdx) => (
+                            <a
+                              key={rIdx}
+                              href={res.url}
+                              target="_blank"
+                              rel="noreferrer"
+                              title={res.note || res.title}
+                              className="flex items-center justify-between gap-2 rounded-lg bg-[#FAF9F6] px-2.5 py-1.5 text-[11px] text-[#141413] transition hover:bg-[#F0ECE1]"
+                            >
+                              <span className="flex min-w-0 items-center gap-1.5 truncate font-medium">
+                                <ResourceKindIcon kind={res.kind} url={res.url} />
+                                <span className="truncate">{res.title}</span>
+                              </span>
+                              <ExternalLink className="h-3 w-3 shrink-0 text-[#8C887F]" />
+                            </a>
+                          ))}
+                        </div>
+                      )}
                     </div>
 
                     <button
@@ -1036,9 +1336,9 @@ export default function GoalPlanner({
                         session.selected_plan_id === plan.id
                           ? "bg-[#141413] text-white hover:bg-[#2C2C2A]"
                           : "border border-[#E2DDD2] bg-[#FAF9F6] text-[#141413] hover:bg-[#F0ECE1]"
-                      }`}
+                      } disabled:cursor-not-allowed disabled:opacity-60`}
                     >
-                      {busyStep === "roadmap"
+                      {busyStep === "roadmap" && buildingPlanId === plan.id
                         ? "Building Roadmap..."
                         : session.selected_plan_id === plan.id
                         ? "Open / Rebuild Roadmap"
@@ -1178,6 +1478,38 @@ export default function GoalPlanner({
                 </div>
               )}
 
+              {(session.roadmap.recommended_resources || []).length > 0 && (
+                <div className="mb-4 rounded-xl border border-[#E5E0D5] bg-[#FAF9F6] p-3">
+                  <div className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-[#6E6B63]">
+                    Resources, Guides &amp; Discussions
+                  </div>
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    {session.roadmap.recommended_resources.map((res, rIdx) => (
+                      <a
+                        key={rIdx}
+                        href={res.url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="flex items-start justify-between gap-2 rounded-lg border border-[#E6E2D8] bg-white px-3 py-2 text-xs transition hover:border-[#141413]"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5 font-semibold text-[#141413]">
+                            <ResourceKindIcon kind={res.kind} url={res.url} />
+                            <span className="truncate">{res.title}</span>
+                          </div>
+                          {res.note && (
+                            <p className="mt-0.5 truncate text-[11px] text-[#6E6B63]">
+                              {res.note}
+                            </p>
+                          )}
+                        </div>
+                        <ExternalLink className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#8C887F]" />
+                      </a>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               <div className="space-y-2">
                 {(session.roadmap.tasks || []).map((task) => (
                   <label
@@ -1218,6 +1550,23 @@ export default function GoalPlanner({
       )}
     </div>
   );
+}
+
+function ResourceKindIcon({ kind, url = "" }) {
+  const u = String(url).toLowerCase();
+  if (kind === "place_info" && !u.includes("reddit.com")) {
+    return <MapPin className="h-3.5 w-3.5 shrink-0 text-[#C96442]" />;
+  }
+  if (u.includes("reddit.com")) {
+    return <MessageSquare className="h-3.5 w-3.5 shrink-0 text-[#C96442]" />;
+  }
+  if (kind === "tutorial" || kind === "course" || u.includes("youtube.com")) {
+    return <PlayCircle className="h-3.5 w-3.5 shrink-0 text-[#C96442]" />;
+  }
+  if (kind === "book") {
+    return <BookOpen className="h-3.5 w-3.5 shrink-0 text-[#5C5A54]" />;
+  }
+  return <Globe className="h-3.5 w-3.5 shrink-0 text-[#5C5A54]" />;
 }
 
 function SourceBadge({ source }) {

@@ -7,6 +7,7 @@ const STAGE_STYLES = {
   guardrail: "bg-[#FBF2EE] text-[#9A4227] border-[#EED3C8]",
   identifier: "bg-[#F3F1EB] text-[#141413] border-[#D4CFC3]",
   context_discovery: "bg-[#F3F1EB] text-[#3D3C38] border-[#E2DDD2]",
+  location_grounding: "bg-[#F0FDF4] text-[#166534] border-[#BBF7D0]",
   agent_execution: "bg-[#F0FDF4] text-[#166534] border-[#BBF7D0]",
   plan_synthesis: "bg-[#F0FDF4] text-[#166534] border-[#BBF7D0]",
   mcda_ranking: "bg-[#F3F1EB] text-[#3D3C38] border-[#E2DDD2]",

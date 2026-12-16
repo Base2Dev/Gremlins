@@ -9,6 +9,12 @@ from typing import Any
 
 from gremlins.enricher import enrich_plans_live, enrich_roadmap_live
 from gremlins.identifier import ENABLE_LOCAL_OLLAMA, assemble_team_selection, identify_gremlin_team
+from gremlins.location import (
+    detect_food_mode,
+    extract_location_from_context,
+    find_nearby_places,
+    is_local_place_goal,
+)
 from gremlins.mcda import DEFAULT_MCDA_WEIGHTS, rank_plans_mcda
 from gremlins.runner import run_gremlin_agent
 from gremlins.schemas import (
@@ -96,6 +102,39 @@ def _normalize_questions(
 def _fallback_questions_if_empty(goal_text: str) -> list[dict[str, Any]]:
     """Safety net if an LLM returns empty questions on a clearly underspecified goal."""
     gl = goal_text.lower()
+    if any(k in gl for k in ("eat", "food", "meal", "lunch", "dinner", "breakfast", "snack", "hungry", "cook", "craving", "restaurant")):
+        return [
+            {
+                "id": "meal_type",
+                "question": "Are you craving a full meal or something light like a snack?",
+                "quick_picks": ["Full filling meal", "Light snack / dessert", "Quick comfort food", "Healthy / high-protein"],
+                "why_it_matters": "Narrows portion size, prep time, and dish styles.",
+                "asked_by_slug": "possibility",
+                "asked_by_name": "Possibility Gremlin",
+                "priority": "essential",
+                "round": 1,
+            },
+            {
+                "id": "dining_mode",
+                "question": "Do you want to cook at home, order delivery, or go out to eat?",
+                "quick_picks": ["Home cooked", "Order in (delivery)", "Go out to eat"],
+                "why_it_matters": "Decides whether to suggest recipes or nearby spots.",
+                "asked_by_slug": "resource",
+                "asked_by_name": "Resource Gremlin",
+                "priority": "essential",
+                "round": 1,
+            },
+            {
+                "id": "meal_budget",
+                "question": "What is your rough budget?",
+                "quick_picks": ["Super cheap / low-cost", "Moderate", "Treat myself"],
+                "why_it_matters": "Keeps meal and place options realistic for your wallet.",
+                "asked_by_slug": "wallet",
+                "asked_by_name": "Wallet Gremlin",
+                "priority": "essential",
+                "round": 1,
+            },
+        ]
     if any(k in gl for k in ("trip", "vacation", "travel", "holiday", "tour", "visit")):
         return [
             {
@@ -128,43 +167,66 @@ def _fallback_questions_if_empty(goal_text: str) -> list[dict[str, Any]]:
                 "priority": "essential",
                 "round": 1,
             },
+        ]
+    if any(k in gl for k in ("learn", "study", "code", "coding", "python", "javascript", "c++", "data", "career", "course", "skill")):
+        return [
             {
-                "id": "trip_vibe",
-                "question": "What kind of places or experience do you want?",
-                "quick_picks": ["Mountains & Nature", "Beach & Relax", "City & History", "Food & Culture"],
-                "why_it_matters": "Matches recommended places to your interests.",
+                "id": "specific_focus",
+                "question": "What specific topic, tool, or outcome do you want to focus on?",
+                "quick_picks": ["Core fundamentals", "Hands-on project", "Career / job prep"],
+                "why_it_matters": "Focuses every plan and resource on your exact target.",
                 "asked_by_slug": "possibility",
                 "asked_by_name": "Possibility Gremlin",
+                "priority": "essential",
+                "round": 1,
+            },
+            {
+                "id": "current_level",
+                "question": "What is your current starting level?",
+                "quick_picks": ["Complete beginner", "Know basics", "Intermediate"],
+                "why_it_matters": "Avoids repeating basics or skipping prerequisites.",
+                "asked_by_slug": "resource",
+                "asked_by_name": "Resource Gremlin",
+                "priority": "essential",
+                "round": 1,
+            },
+            {
+                "id": "timeframe_hours",
+                "question": "How many hours per week and total weeks do you have?",
+                "quick_picks": ["5 hrs/wk (8-12 wks)", "10 hrs/wk (6-8 wks)", "15+ hrs/wk (4 wks)"],
+                "why_it_matters": "Sets realistic pacing and scope.",
+                "asked_by_slug": "timekeeper",
+                "asked_by_name": "Timekeeper Gremlin",
                 "priority": "essential",
                 "round": 1,
             },
         ]
     return [
         {
-            "id": "specific_focus",
-            "question": "What specific topic, tool, or outcome do you want to focus on?",
-            "quick_picks": ["Core fundamentals", "Hands-on project", "Career / job prep"],
-            "why_it_matters": "Focuses every plan and resource on your exact target.",
+            "id": "goal_outcome",
+            "question": "What does the ideal result look like for you?",
+            "quick_picks": ["Quick practical win", "Balanced quality & effort", "Best long-term option"],
+            "why_it_matters": "Aligns options with what matters most to you.",
             "asked_by_slug": "possibility",
             "asked_by_name": "Possibility Gremlin",
             "priority": "essential",
             "round": 1,
         },
         {
-            "id": "current_level",
-            "question": "What is your current starting level?",
-            "quick_picks": ["Complete beginner", "Know basics", "Intermediate"],
-            "why_it_matters": "Avoids repeating basics or skipping prerequisites.",
-            "asked_by_slug": "resource",
-            "asked_by_name": "Resource Gremlin",
+            "id": "budget_scope",
+            "question": "What budget or cost limit do you want to stick to?",
+            "quick_picks": ["Free / minimal cost", "Moderate budget", "Flexible"],
+            "why_it_matters": "Filters out options outside your comfort zone.",
+            "asked_by_slug": "wallet",
+            "asked_by_name": "Wallet Gremlin",
             "priority": "essential",
             "round": 1,
         },
         {
-            "id": "timeframe_hours",
-            "question": "How many hours per week and total weeks do you have?",
-            "quick_picks": ["5 hrs/wk (8-12 wks)", "10 hrs/wk (6-8 wks)", "15+ hrs/wk (4 wks)"],
-            "why_it_matters": "Sets realistic pacing and scope.",
+            "id": "time_horizon",
+            "question": "How soon do you want this done?",
+            "quick_picks": ["Right away / today", "This week", "Within 1-3 months"],
+            "why_it_matters": "Shapes pacing and practical feasibility.",
             "asked_by_slug": "timekeeper",
             "asked_by_name": "Timekeeper Gremlin",
             "priority": "essential",
@@ -189,13 +251,18 @@ async def run_goal_intake(
 Available Gremlin Roster:
 {roster_text}
 
-Task — Lean Team Selection + Specificity Check + Gremlin Back-Questioning:
-1. Judge `is_specific_enough` (bool) and `specificity_score` (0-100).
-   - Short/broad goals (e.g. "plan a trip", "learn coding", "start a business") MUST have `is_specific_enough: false`, score <= 40, and 3-5 `questions`.
-   - Never return empty `questions` when `is_specific_enough` is `false`.
-2. For travel/trip goals without an explicit starting city: you MUST include a `resource` Gremlin question asking which city/country the user is departing from (e.g. `id: "departure_location"`), plus `wallet` (budget), `timekeeper` (dates & days), and `possibility` (trip vibe).
-3. For learning/coding goals without a chosen language/stack: you MUST ask which language/domain (`possibility` or `resource`), current level (`resource`), and weekly hours (`timekeeper`).
-4. Attribute every question (`asked_by_slug`, `asked_by_name`) to the right Gremlin from the roster above, with 2-4 crisp `quick_picks`, 1-line `why_it_matters`, and `round: 1`.
+Task — Smart Domain-Aware Team Selection + Minimal High-Signal Back-Questioning:
+1. First, understand WHAT the user actually asked. Tailor every question strictly to that exact domain—NEVER ask generic coding/career questions (like "experience level" or "hours/week") for everyday goals like food, errands, shopping, or local plans!
+2. Judge `is_specific_enough` (bool) and `specificity_score` (0-100).
+   - Keep Round 1 LIGHT and FAST: ask only 2 to 4 essential decision-splitting questions so the user isn't overwhelmed.
+   - If the goal already includes clear constraints & location/mode, set `is_specific_enough: true` (score >= 75) and `questions: []`.
+   - Short/broad goals (e.g. "what to eat", "plan a trip", "learn coding") MUST have `is_specific_enough: false`, score <= 40, and 2-4 `questions`.
+3. Domain guidance:
+   - Food / Dining ("what to eat", "dinner", "hungry"): ask (a) meal size/craving (full meal vs snack/dessert, cuisine mood), (b) home-cooked vs order delivery vs go out to eat, and (c) budget. Do NOT ask for location in Round 1 unless they already said order/go out/nearby (location is asked conditionally only if they choose order/go out!).
+   - Travel / Trip without starting city: include `resource` asking departure city/country (`id: "departure_location"`), plus `wallet` (budget), `timekeeper` (dates & days).
+   - Learning / Coding without chosen stack: ask focus/language, current level, and weekly hours.
+   - Any other goal: ask only the 2-4 questions that genuinely change which option is best.
+4. Attribute every question (`asked_by_slug`, `asked_by_name`) to the right Gremlin from the roster, with 2-4 crisp `quick_picks`, 1-line `why_it_matters`, and `round: 1`.
 5. Keep `readiness_summary` to 1 short sentence, `inferred_needs` to 2-3 items, and `assumptions` to 2-3 short items.
 """
 
@@ -282,6 +349,92 @@ Task — Lean Team Selection + Specificity Check + Gremlin Back-Questioning:
     }
 
 
+def detect_conditional_followups(
+    *,
+    goal_text: str,
+    existing_questions: list[dict[str, Any]],
+    context_answers: dict[str, Any],
+) -> list[dict[str, Any]]:
+    """Instant deterministic check for branch-dependent missing info (location for out/delivery, ingredients for home cooked)."""
+    existing_ids = {str(q.get("id", "")).lower() for q in existing_questions}
+    answered_keys = {str(k).lower() for k, v in (context_answers or {}).items() if str(v).strip()}
+    all_answers_text = " ".join(str(v) for v in (context_answers or {}).values() if str(v).strip()).lower()
+
+    followups: list[dict[str, Any]] = []
+    food_mode = detect_food_mode(goal_text, context_answers)
+    has_location = extract_location_from_context(goal_text, context_answers) is not None
+
+    if (food_mode == "out_or_delivery" or is_local_place_goal(goal_text, context_answers)) and not has_location:
+        if "user_location" not in existing_ids or "user_location" not in answered_keys:
+            followups.append(
+                {
+                    "id": "user_location",
+                    "question": "Where are you located (city & area/neighborhood)?",
+                    "quick_picks": [],
+                    "why_it_matters": "Finds real nearby spots in your exact area instead of guessing another city.",
+                    "asked_by_slug": "resource",
+                    "asked_by_name": "Resource Gremlin",
+                    "priority": "essential",
+                }
+            )
+        return followups
+
+    if food_mode == "home_cooked":
+        has_ing_pref = (
+            "home_ingredients" in answered_keys
+            or any(
+                k in all_answers_text
+                for k in (
+                    "already at home",
+                    "at home",
+                    "grocery",
+                    "groceries",
+                    "buy",
+                    "shop",
+                    "pantry",
+                    "fridge",
+                )
+            )
+            and any(k in answered_keys for k in ("home_ingredients", "ingredients", "pantry"))
+        )
+        if not has_ing_pref and "home_ingredients" not in existing_ids:
+            followups.append(
+                {
+                    "id": "home_ingredients",
+                    "question": "Do you want to cook from ingredients already at home, or can you grab groceries?",
+                    "quick_picks": [
+                        "Use ingredients already at home",
+                        "Can buy a few quick items",
+                        "Full grocery run is fine",
+                    ],
+                    "why_it_matters": "Keeps recipes realistic to what you can actually cook right now.",
+                    "asked_by_slug": "resource",
+                    "asked_by_name": "Resource Gremlin",
+                    "priority": "essential",
+                }
+            )
+            return followups
+
+        if "already at home" in all_answers_text and "available_ingredients" not in existing_ids and "available_ingredients" not in answered_keys:
+            followups.append(
+                {
+                    "id": "available_ingredients",
+                    "question": "What main ingredients do you already have on hand?",
+                    "quick_picks": [
+                        "Eggs, bread & pantry basics",
+                        "Chicken / meat & spices",
+                        "Rice, lentils & vegetables",
+                    ],
+                    "why_it_matters": "Builds meals directly around what is in your kitchen.",
+                    "asked_by_slug": "possibility",
+                    "asked_by_name": "Possibility Gremlin",
+                    "priority": "helpful",
+                }
+            )
+
+    return followups
+
+
 async def run_follow_up_questioning(
     *,
     goal_text: str,
@@ -293,6 +446,7 @@ async def run_follow_up_questioning(
     target_gremlin_slugs: list[str] | None,
     provider: GeminiProvider,
     model: str | None = None,
+    mode: str = "llm",
 ) -> dict[str, Any]:
     """Re-evaluate goal specificity with user's answers and let specific Gremlins ask follow-ups."""
     active_members = [m for m in team_members if m.get("enabled", True)]
@@ -308,22 +462,67 @@ async def run_follow_up_questioning(
         questioning_members = active_members or team_members
 
     next_round = max((int(q.get("round", 1)) for q in existing_questions), default=1) + 1
+    existing_ids = {q.get("id") for q in existing_questions if q.get("id")}
+
+    conditional_raw = (
+        detect_conditional_followups(
+            goal_text=goal_text,
+            existing_questions=existing_questions,
+            context_answers=context_answers,
+        )
+        if not target_gremlin_slugs
+        else []
+    )
+
+    if mode == "branch_check":
+        new_questions = _normalize_questions(
+            conditional_raw,
+            questioning_members,
+            round_num=next_round,
+            existing_ids=existing_ids,
+        )
+        all_questions = list(existing_questions) + new_questions
+        has_gap = len(new_questions) > 0
+        return {
+            "new_questions": new_questions,
+            "all_questions": all_questions,
+            "specificity_assessment": {
+                "is_specific_enough": not has_gap,
+                "specificity_score": 55 if has_gap else 85,
+                "missing_dimensions": [q["id"] for q in new_questions],
+                "readiness_summary": (
+                    new_questions[0]["why_it_matters"]
+                    if has_gap
+                    else "Clarity is sufficient to generate tailored plans."
+                ),
+                "current_round": next_round if has_gap else max((int(q.get("round", 1)) for q in existing_questions), default=1),
+            },
+            "updated_assumptions": assumptions,
+            "inferred_needs": inferred_needs,
+        }
+
     roster_text = _format_team_roster_for_questioning(questioning_members)
 
     qa_lines = []
+    known_q_ids: set[str] = set()
     for q in existing_questions:
-        ans = str(context_answers.get(q.get("id", ""), "")).strip()
+        qid = str(q.get("id", ""))
+        known_q_ids.add(qid)
+        ans = str(context_answers.get(qid, "")).strip()
         qa_lines.append(
-            f"- [{q.get('asked_by_name', 'Main Gremlin')}] ({q.get('id')}): {q.get('question')} "
+            f"- [{q.get('asked_by_name', 'Main Gremlin')}] ({qid}): {q.get('question')} "
             f"=> Answer: {ans if ans else '[Skipped / Unanswered]'}"
         )
+    for k, v in (context_answers or {}).items():
+        if str(k) not in known_q_ids and str(v or "").strip():
+            qa_lines.append(f"- [User Extra Note] ({k}): {str(v).strip()}")
     qa_block = "\n".join(qa_lines) or "No prior questions asked."
     assumptions_block = "\n".join(f"- {a}" for a in assumptions) or "None."
 
     target_note = (
         f"Focus ONLY on follow-up questions from: {', '.join(m['name'] for m in questioning_members)}."
         if target_gremlin_slugs
-        else "Evaluate overall readiness across all active Gremlins."
+        else "The user explicitly asked for deeper, more specific follow-up questions—narrow down preferences without repeating answered ones."
     )
 
     followup_prompt = f"""You are running a Gremlin Back-Questioning (Follow-up) check.
@@ -342,11 +541,11 @@ Gremlins Participating in This Check:
 Instructions:
 1. {target_note}
 2. Re-evaluate `is_specific_enough` and `specificity_score` (0-100) using BOTH the original goal and the answers provided so far.
-3. Identify any `missing_dimensions` that remain unclear or too vague for strong analysis.
-4. Generate 0 to 3 NEW follow-up questions (`follow_up_questions`) ONLY for remaining critical gaps, vague answers, or domains owned by the participating Gremlins that haven't been clarified yet.
+3. Identify any `missing_dimensions` that remain unclear or would make recommendations much sharper.
+4. Generate 1 to 3 NEW follow-up questions (`follow_up_questions`) tailored to the user's answers so far:
    - Do NOT repeat questions that already have clear answers.
-   - Each question MUST have `asked_by_slug` and `asked_by_name` matching a Gremlin from the participating list above, 2-4 `quick_picks`, `why_it_matters`, `priority` ('essential' or 'helpful'), and `round: {next_round}`.
-   - If everything needed by these Gremlins is already clear, return an empty `follow_up_questions` list (`[]`) and set `is_specific_enough: true`.
+   - Branch smartly on what the user chose (e.g. if dining out / ordering without location -> ask city & neighborhood; if cooking at home -> ask available ingredients, cooking time, spice/dietary preference; if learning -> ask concrete mini-project or deadline).
+   - Each question MUST have `asked_by_slug` and `asked_by_name` matching a Gremlin from the participating list above, 2-4 `quick_picks` (or empty list for free-text like neighborhood/address), `why_it_matters`, `priority` ('essential' or 'helpful'), and `round: {next_round}`.
 5. Update `updated_assumptions` and `inferred_needs` based on the user's answers.
 """
 
@@ -366,12 +565,12 @@ Instructions:
             "You evaluate whether a user's answers make the goal specific enough and ask only "
             "targeted, non-duplicate follow-up questions from the right specialist Gremlins."
         ),
-        max_tokens=600,
+        max_tokens=650,
     )
 
-    existing_ids = {q.get("id") for q in existing_questions if q.get("id")}
+    merged_raw = list(conditional_raw) + list(out.follow_up_questions[:4])
     new_questions = _normalize_questions(
-        out.follow_up_questions[:4],
+        merged_raw[:4],
         questioning_members,
         round_num=next_round,
         existing_ids=existing_ids,
@@ -379,7 +578,7 @@ Instructions:
     all_questions = list(existing_questions) + new_questions
 
     specificity_assessment = {
-        "is_specific_enough": out.is_specific_enough,
+        "is_specific_enough": out.is_specific_enough and not conditional_raw,
         "specificity_score": out.specificity_score,
         "missing_dimensions": out.missing_dimensions,
         "readiness_summary": out.readiness_summary,
@@ -402,6 +601,7 @@ async def _run_gremlin_panel(
     context_answers: dict[str, Any],
     assumptions: list[str],
     inferred_needs: list[str],
+    location_context_block: str = "",
     provider: GeminiProvider,
     model: str | None = None,
 ) -> list[dict[str, Any]]:
@@ -418,6 +618,7 @@ async def _run_gremlin_panel(
         + (f" | extra={g['extra_instructions']}" if g.get("extra_instructions") else "")
         for g in active_gremlins
     )
+    loc_section = f"\nVerified Nearby Location Context:\n{location_context_block}\n" if location_context_block else ""
 
     panel_prompt = f"""Evaluate the user's goal independently from EACH specialist Gremlin's lens below.
 Goal: \"\"\"{goal_text}\"\"\"
@@ -425,7 +626,7 @@ User Answers (MUST respect):
 {answers_block}
 Assumptions: {assumptions_block}
 Inferred Needs: {needs_block}
-
+{loc_section}
 Active Gremlins (return 1 entry in `results` for EACH Gremlin below, matching its exact `slug` and `name`):
 {roster_block}
 
@@ -506,6 +707,42 @@ async def run_multi_agent_analysis(
     if not active_gremlins:
         raise ValueError("At least one valid specialist Gremlin must be enabled to run analysis.")
 
+    # Wave 0: Free OpenStreetMap location grounding for local dining/delivery/places goals.
+    user_location = extract_location_from_context(goal_text, context_answers)
+    local_place_mode = is_local_place_goal(goal_text, context_answers)
+    nearby_places: list[dict[str, Any]] = []
+    resolved_location: dict[str, Any] | None = None
+    location_context_block = ""
+
+    if local_place_mode and user_location:
+        osm_data = await find_nearby_places(
+            user_location,
+            goal_text=goal_text,
+            context_answers=context_answers,
+            limit=8,
+        )
+        resolved_location = osm_data.get("location")
+        nearby_places = osm_data.get("places") or []
+        if resolved_location or nearby_places:
+            loc_label = (resolved_location or {}).get("short_label") or user_location
+            lines = [f"- User Area: {loc_label}"]
+            for p in nearby_places[:8]:
+                area = ", ".join(x for x in (p.get("street"), p.get("district"), p.get("city")) if x)
+                lines.append(
+                    f"  * {p['name']} ({p.get('category', 'place')}) — {area or loc_label} (~{p['distance_km']} km away)"
+                )
+            location_context_block = "\n".join(lines)
+            record_trace(
+                stage="location_grounding",
+                actor="OpenStreetMap (Nominatim + Photon)",
+                status="ok",
+                details={
+                    "user_location": user_location,
+                    "resolved_label": loc_label,
+                    "places_found": len(nearby_places),
+                },
+            )
+
     # Wave 1: Use low-latency multi-Gremlin panel by default; opt-in parallel HTTP calls via env.
     parallel_mode = os.getenv("GREMLIN_PARALLEL_AGENTS", "false").strip().lower() in {
         "1",
@@ -534,6 +771,7 @@ async def run_multi_agent_analysis(
             context_answers=context_answers,
             assumptions=assumptions,
             inferred_needs=inferred_needs,
+            location_context_block=location_context_block,
             provider=provider,
             model=model,
         )
@@ -549,6 +787,11 @@ async def run_multi_agent_analysis(
 
     answers_text = "\n".join(f"- {k}: {v}" for k, v in context_answers.items() if str(v).strip()) or "None"
     assumptions_text = ", ".join(assumptions[:4]) or "None"
+    loc_prompt_block = (
+        f"\nVerified Local Places Near User (OpenStreetMap):\n{location_context_block}\n"
+        if location_context_block
+        else (f"\nUser Location: {user_location}\n" if user_location else "")
+    )
 
     synthesis_prompt = f"""You are the Main Gremlin (Coordinator).
 Synthesize the specialist findings into 3 distinct, scannable options (plan_a, plan_b, plan_c) strictly tailored to the user's goal and answers.
@@ -557,22 +800,29 @@ Goal: \"\"\"{goal_text}\"\"\"
 User Answers (MUST BE RESPECTED):
 {answers_text}
 Assumptions: {assumptions_text}
-
+{loc_prompt_block}
 Specialist Findings:
 {findings_digest}
 
 CRITICAL ACCURACY RULES:
-1. STRICT TOPIC FIDELITY: Every option, step, and resource MUST match the exact goal and user answers (e.g., if user answered C++, ALL 3 plans and resources MUST be for C++ — NEVER suggest a different language or unrelated domain).
-2. Set `goal_category`: 'travel' (ONLY if goal is a trip/vacation/destination), 'learning' (coding/skills/study), 'project', or 'general'.
+1. STRICT TOPIC & LOCATION FIDELITY: Every option, step, and resource MUST match the exact goal and user answers (e.g., if user answered C++, ALL 3 plans must be C++; if user is in '{user_location or 'their stated city'}', NEVER recommend places in a different city).
+2. Set `goal_category`: 'travel' (ONLY multi-day trips/vacations), 'local' (dining out, food delivery, cafes, nearby places), 'learning' (coding/skills/study), 'project', or 'general' (home cooking, everyday choices).
 3. Produce 3 genuinely distinct options (mark 1 creative alternative `is_non_obvious: true`).
-4. If `goal_category` == 'travel':
+4. If `goal_category` == 'local':
+   - Recommend 3 real places/restaurants/options IN OR RIGHT NEAR '{user_location or 'the user area'}' — prioritize the verified OpenStreetMap places listed above when provided!
+   - `title`: 'Place / Option Name', `destination_or_focus`: 'Place Name, Area/Neighborhood'.
+   - `distance_or_effort`: distance from user's area (e.g. '~1.2 km from F-7, Islamabad') or delivery time.
+   - `timeline_verdict`: clear readiness/wait estimate (e.g. 'Ready in ~25-35 min').
+   - `search_query_place`: MUST be empty string "".
+   - `resource_queries`: [] (do NOT invent coding/book queries).
+5. If `goal_category` == 'travel':
    - Recommend 3 specific places/cities matching the user's departure location, budget, timeframe, and vibe.
    - `title` & `destination_or_focus`: 'Place, City/Country'.
    - `distance_or_effort`: If User Answers include a departure city/country, state approximate distance in km & travel time FROM THAT EXACT DEPARTURE CITY (e.g. '~600 km from Islamabad (~10 hr drive)'); ONLY write 'Depends on your departure city' if NO departure city was provided.
    - `timeline_verdict`: clear Yes/No + days verdict.
    - `search_query_place`: clean place name for photo lookup.
    - `people_feedback`: 2-3 concise traveler praise/caution points.
-5. If `goal_category` is 'learning', 'project', or 'general':
+6. If `goal_category` is 'learning' or 'project':
    - `search_query_place`: MUST be empty string "".
    - `destination_or_focus`: specific track matching user's chosen topic/language.
    - `distance_or_effort`: weekly time effort.
@@ -580,7 +830,11 @@ CRITICAL ACCURACY RULES:
    - `people_feedback`: 2 crisp learner/user takeaways.
    - `resource_queries`: 1-2 exact topic search terms matching user's chosen subject for books/articles.
    - `recommended_resources`: 1-2 real canonical https tutorials/docs/books for that exact subject.
-6. Keep all text concise (1 line per field) and score honestly (0-10) across all 6 criteria.
+7. If `goal_category` == 'general' (e.g. home-cooked meals, everyday decisions):
+   - `search_query_place`: MUST be empty string "".
+   - `resource_queries`: [] (do NOT invent programming/book queries).
+   - `recommended_resources`: [] unless a concrete non-coding guide URL applies.
+8. Keep all text concise (1 line per field) and score honestly (0-10) across all 6 criteria.
 """
 
     synthesis_out, _ = await provider.generate_structured(
@@ -599,6 +853,7 @@ CRITICAL ACCURACY RULES:
         goal_category=synthesis_out.goal_category,
         goal_text=goal_text,
         context_answers=context_answers,
+        nearby_places=nearby_places,
     )
     weights = mcda_weights or dict(DEFAULT_MCDA_WEIGHTS)
     ranked_plans, ranking_meta = rank_plans_mcda(raw_plans, weights)
@@ -669,6 +924,7 @@ Requirements:
         goal_text=goal_text,
         goal_category=goal_category,
         context_answers=context_answers,
+        chosen_plan=chosen_plan,
     )
     for task in data["tasks"]:
         task["done"] = False

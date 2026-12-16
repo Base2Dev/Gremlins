@@ -13,6 +13,7 @@ from sqlalchemy import inspect, text
 
 from database import Base, SessionLocal, engine
 from gremlins.defaults import seed_default_gremlins
+from gremlins.location import reverse_geocode
 from llm_client import DEFAULT_GROQ_MODEL, DEFAULT_MODEL, GeminiProvider
 from middleware.http import RateLimitMiddleware, RequestContextMiddleware, register_exception_handlers
 from middleware.tracer import get_request_traces
@@ -114,6 +115,18 @@ def health_check() -> HealthResponse:
         fallback_providers=[fb["name"] for fb in fallbacks],
         demo_mode=provider.is_demo_mode,
     )
+
+
+@app.get("/api/location/reverse")
+async def reverse_location_lookup(lat: float, lon: float) -> dict[str, Any]:
+    """Resolve browser coordinates into a human-readable neighborhood/city via free OpenStreetMap."""
+    result = await reverse_geocode(lat, lon)
+    if result is None:
+        raise HTTPException(
+            status_code=503,
+            detail="Could not look up that location right now. Please type your city or neighborhood.",
+        )
+    return {"location": result}
 
 
 @app.post("/api/ask", response_model=PromptTraceResponse)

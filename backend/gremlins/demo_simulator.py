@@ -21,6 +21,20 @@ def _extract_goal(prompt: str) -> str:
     return prompt.strip()[:120]
 
 
+def _extract_answers_text(prompt: str) -> str:
+    match = re.search(
+        r"User Answers.*?:\s*(.*?)\n(?:Current Working Assumptions|Assumptions):",
+        prompt,
+        flags=re.S,
+    )
+    if match:
+        return match.group(1).strip()
+    match2 = re.search(r"Prior Questions & User Answers:\s*(.*?)\n(?:Current Working Assumptions|Assumptions):", prompt, flags=re.S)
+    if match2:
+        return match2.group(1).strip()
+    return ""
+
+
 def simulate_structured_output(
     prompt: str,
     schema_cls: type[T],
@@ -30,7 +44,9 @@ def simulate_structured_output(
     """Return a valid schema instance for offline demo mode (GREMLIN_DEMO_MODE=true)."""
     goal = _extract_goal(prompt)
     goal_l = goal.lower()
+    answers_l = _extract_answers_text(prompt).lower()
     is_vacation = any(k in goal_l for k in ("vacation", "trip", "travel", "holiday", "tour"))
+    is_food = any(k in goal_l for k in ("eat", "food", "meal", "lunch", "dinner", "breakfast", "snack", "hungry", "cook", "craving", "restaurant"))
 
     name = schema_cls.__name__
     data: dict[str, Any]
@@ -141,6 +157,48 @@ def simulate_structured_output(
                 ],
                 "domain_summary": "Vacation planning goal requiring budget, travel window, party details, and destination preferences.",
             }
+        elif is_food:
+            data = {
+                "is_specific_enough": False,
+                "specificity_score": 25,
+                "missing_dimensions": ["meal size / craving", "home-cooked vs order/go out", "budget"],
+                "readiness_summary": "A quick pick on meal size, cooking vs ordering out, and budget will tailor this right away.",
+                "questions": [
+                    {
+                        "id": "meal_type",
+                        "question": "Are you craving a full meal or something light like a snack?",
+                        "quick_picks": ["Full filling meal", "Light snack / dessert", "Quick comfort food", "Healthy / light"],
+                        "why_it_matters": "Narrows portion size, prep time, and dish styles.",
+                        "asked_by_slug": "possibility",
+                        "asked_by_name": "Possibility Gremlin",
+                        "priority": "essential",
+                        "round": 1,
+                    },
+                    {
+                        "id": "dining_mode",
+                        "question": "Do you want to cook at home, order delivery, or go out to eat?",
+                        "quick_picks": ["Home cooked", "Order in (delivery)", "Go out to eat"],
+                        "why_it_matters": "Decides whether to suggest recipes or real nearby spots.",
+                        "asked_by_slug": "resource",
+                        "asked_by_name": "Resource Gremlin",
+                        "priority": "essential",
+                        "round": 1,
+                    },
+                    {
+                        "id": "meal_budget",
+                        "question": "What budget are you aiming for?",
+                        "quick_picks": ["Low-cost / budget", "Moderate", "Treat myself"],
+                        "why_it_matters": "Filters dishes and nearby places to match your budget.",
+                        "asked_by_slug": "wallet",
+                        "asked_by_name": "Wallet Gremlin",
+                        "priority": "essential",
+                        "round": 1,
+                    },
+                ],
+                "inferred_needs": ["Fast decision without scrolling menus forever", "Matches current appetite & budget"],
+                "assumptions": ["Single serving unless noted", "Ready within 30-45 minutes"],
+                "domain_summary": f"Meal & food decision for: {goal}",
+            }
         else:
             data = {
                 "is_specific_enough": False,
@@ -185,7 +243,7 @@ def simulate_structured_output(
             }
         if name == "IntakeWithTeamLLMOutput":
             data["default_gremlins"] = {
-                "wallet": is_vacation,
+                "wallet": is_vacation or is_food,
                 "timekeeper": True,
                 "possibility": True,
                 "risk": False,
@@ -195,29 +253,62 @@ def simulate_structured_output(
             data["new_gremlins"] = []
             data["team_reasoning"] = "Selected lean core Gremlins matching goal requirements."
     elif name == "FollowUpQuestioningLLMOutput":
-        data = {
-            "is_specific_enough": True,
-            "specificity_score": 84,
-            "missing_dimensions": [],
-            "readiness_summary": (
-                "Great — your updated context gives the Gremlin team enough detail to produce "
-                "concrete, well-calibrated plans. One optional refinement question is available below."
-            ),
-            "follow_up_questions": [
-                {
-                    "id": "backup_priority",
-                    "question": "If costs or schedule tighten mid-way, which trade-off do you prefer?",
-                    "quick_picks": ["Save money (trim extras)", "Save time (pay for convenience)", "Keep core quality, extend timeline"],
-                    "why_it_matters": "Helps Strategist Gremlin weight fallback options accurately.",
-                    "asked_by_slug": "strategist",
-                    "asked_by_name": "Strategist Gremlin",
+        if is_food:
+            if "home cooked" in answers_l or "home-cooked" in answers_l:
+                fu_q = {
+                    "id": "spice_and_time",
+                    "question": "How much cooking time and spice level do you prefer?",
+                    "quick_picks": ["Under 15 min, mild", "20-30 min, spicy", "One-pan minimal cleanup"],
+                    "why_it_matters": "Picks recipes matching your stove time and taste.",
+                    "asked_by_slug": "timekeeper",
+                    "asked_by_name": "Timekeeper Gremlin",
                     "priority": "helpful",
                     "round": 2,
                 }
-            ],
-            "updated_assumptions": ["User priorities confirmed via follow-up check"],
-            "inferred_needs": ["Clear trade-off comparison across cost, speed, and risk"],
-        }
+            else:
+                fu_q = {
+                    "id": "craving_vibe",
+                    "question": "Any specific cuisine or dietary craving right now?",
+                    "quick_picks": ["Desi / BBQ / Biryani", "Burgers / Pizza / Fast food", "Cafe / Coffee & light bite", "Healthy / Grill"],
+                    "why_it_matters": "Targets the exact kind of spots or delivery places near you.",
+                    "asked_by_slug": "possibility",
+                    "asked_by_name": "Possibility Gremlin",
+                    "priority": "helpful",
+                    "round": 2,
+                }
+            data = {
+                "is_specific_enough": True,
+                "specificity_score": 86,
+                "missing_dimensions": [],
+                "readiness_summary": "Got it — one quick taste preference will sharpen the final picks even more.",
+                "follow_up_questions": [fu_q],
+                "updated_assumptions": ["Food preferences refined via follow-up check"],
+                "inferred_needs": ["Concrete dishes or nearby places matching exact taste"],
+            }
+        else:
+            data = {
+                "is_specific_enough": True,
+                "specificity_score": 84,
+                "missing_dimensions": [],
+                "readiness_summary": (
+                    "Great — your updated context gives the Gremlin team enough detail to produce "
+                    "concrete, well-calibrated plans. One optional refinement question is available below."
+                ),
+                "follow_up_questions": [
+                    {
+                        "id": "backup_priority",
+                        "question": "If costs or schedule tighten mid-way, which trade-off do you prefer?",
+                        "quick_picks": ["Save money (trim extras)", "Save time (pay for convenience)", "Keep core quality, extend timeline"],
+                        "why_it_matters": "Helps Strategist Gremlin weight fallback options accurately.",
+                        "asked_by_slug": "strategist",
+                        "asked_by_name": "Strategist Gremlin",
+                        "priority": "helpful",
+                        "round": 2,
+                    }
+                ],
+                "updated_assumptions": ["User priorities confirmed via follow-up check"],
+                "inferred_needs": ["Clear trade-off comparison across cost, speed, and risk"],
+            }
     elif name == "MultiGremlinPanelOutput":
         results = []
         for slug, gname in (
@@ -279,7 +370,149 @@ def simulate_structured_output(
         }
     elif name == "PlanSynthesisLLMOutput":
         is_learning = any(k in goal_l for k in ("learn", "code", "coding", "python", "study", "skill"))
-        if is_vacation:
+        if is_food:
+            is_home = any(k in (goal_l + " " + answers_l) for k in ("home cooked", "home-cooked", "cook at home"))
+            if is_home:
+                data = {
+                    "goal_category": "general",
+                    "plans": [
+                        {
+                            "id": "plan_a",
+                            "title": "15-Min Spiced Egg & Paratha Skillet",
+                            "tagline": "Fast, filling comfort meal using staple kitchen ingredients.",
+                            "destination_or_focus": "Home-Cooked Quick Meal",
+                            "distance_or_effort": "15 min prep & cook",
+                            "timeline_verdict": "Ready in ~15 minutes",
+                            "is_non_obvious": False,
+                            "approach_steps": ["Sauté onions, chilies & spices", "Scramble eggs with herbs", "Serve hot with crisp paratha or toast"],
+                            "estimated_duration": "15 mins",
+                            "estimated_cost": "Low ($1-$2 / pantry)",
+                            "pros": ["Uses basic pantry items", "Minimal cleanup"],
+                            "cons": ["Needs eggs on hand"],
+                            "people_feedback": ["High protein and fast on busy evenings."],
+                            "search_query_place": "",
+                            "resource_queries": [],
+                            "recommended_resources": [],
+                            "agent_citations": ["Wallet Gremlin verified pantry-only cost", "Timekeeper Gremlin confirmed 15-min prep"],
+                            "scores": {"expected_results": 8.9, "time_fit": 9.5, "cost_efficiency": 9.6, "feasibility": 9.4, "resources_fit": 9.2, "risk_safety": 9.2},
+                            "rank_explanation": "Fastest and most budget-friendly home-cooked option.",
+                        },
+                        {
+                            "id": "plan_b",
+                            "title": "Garlic Chicken Rice Bowl",
+                            "tagline": "Balanced protein & carb bowl customizable with whatever veggies you have.",
+                            "destination_or_focus": "Balanced Home Dinner",
+                            "distance_or_effort": "25-30 min cook",
+                            "timeline_verdict": "Ready in ~30 minutes",
+                            "is_non_obvious": False,
+                            "approach_steps": ["Sear diced chicken with garlic & soy/spices", "Toss in leftover rice or quick-boil rice", "Top with sautéed veggies"],
+                            "estimated_duration": "30 mins",
+                            "estimated_cost": "Moderate ($3-$5)",
+                            "pros": ["Filling full meal", "Great leftovers"],
+                            "cons": ["Needs chicken or protein source"],
+                            "people_feedback": ["Easy to adapt with frozen or fresh vegetables."],
+                            "search_query_place": "",
+                            "resource_queries": [],
+                            "recommended_resources": [],
+                            "agent_citations": ["Strategist Gremlin rated best nutrition balance"],
+                            "scores": {"expected_results": 9.1, "time_fit": 8.4, "cost_efficiency": 8.5, "feasibility": 8.7, "resources_fit": 8.3, "risk_safety": 9.0},
+                            "rank_explanation": "Best full-meal satisfaction at home.",
+                        },
+                        {
+                            "id": "plan_c",
+                            "title": "Crispy Chickpea & Yogurt Chaat Bowl",
+                            "tagline": "No-fuss tangy bowl with pantry chickpeas, yogurt, and crunchy toppings.",
+                            "destination_or_focus": "Creative Pantry Bowl",
+                            "distance_or_effort": "10-15 min",
+                            "timeline_verdict": "Ready in ~12 minutes",
+                            "is_non_obvious": True,
+                            "approach_steps": ["Pan-toast chickpeas with cumin & chili", "Whisk spiced yogurt", "Top with onion, lemon & herbs"],
+                            "estimated_duration": "12 mins",
+                            "estimated_cost": "Very Low ($1-$2)",
+                            "pros": ["No meat required", "Bright flavor fast"],
+                            "cons": ["Lighter than a heavy dinner"],
+                            "people_feedback": ["Great refreshing option when you want flavor without heavy cooking."],
+                            "search_query_place": "",
+                            "resource_queries": [],
+                            "recommended_resources": [],
+                            "agent_citations": ["Possibility Gremlin suggested high-flavor pantry option"],
+                            "scores": {"expected_results": 8.3, "time_fit": 9.4, "cost_efficiency": 9.5, "feasibility": 9.1, "resources_fit": 8.8, "risk_safety": 9.3},
+                            "rank_explanation": "Creative, ultra-fast pantry pick.",
+                        },
+                    ],
+                    "coordinator_note": "Home-cooked options matched to your kitchen setup.",
+                }
+            else:
+                data = {
+                    "goal_category": "local",
+                    "plans": [
+                        {
+                            "id": "plan_a",
+                            "title": "Local Grill & BBQ Spot Nearby",
+                            "tagline": "Freshly grilled platters or tikka/wraps right in your neighborhood.",
+                            "destination_or_focus": "Nearby Grill / BBQ",
+                            "distance_or_effort": "Within ~1-2 km of your area",
+                            "timeline_verdict": "Ready in ~25-35 min",
+                            "is_non_obvious": False,
+                            "approach_steps": ["Check nearby verified OpenStreetMap spots", "Pick grill platter or wrap combo", "Order or walk/drive over"],
+                            "estimated_duration": "25-35 mins",
+                            "estimated_cost": "Moderate",
+                            "pros": ["Hot full meal", "Easy to share or customize"],
+                            "cons": ["Peak dinner wait times"],
+                            "people_feedback": ["Reliable local grill options close to your area."],
+                            "search_query_place": "",
+                            "resource_queries": [],
+                            "recommended_resources": [],
+                            "agent_citations": ["Resource Gremlin grounded against your area"],
+                            "scores": {"expected_results": 9.0, "time_fit": 8.8, "cost_efficiency": 8.4, "feasibility": 9.1, "resources_fit": 9.0, "risk_safety": 8.8},
+                            "rank_explanation": "Top local full-meal balance near you.",
+                        },
+                        {
+                            "id": "plan_b",
+                            "title": "Quick Burger / Fast-Food Joint",
+                            "tagline": "Fastest hot meal or combo delivery with predictable pricing.",
+                            "destination_or_focus": "Nearby Fast Food",
+                            "distance_or_effort": "Within ~1-3 km of your area",
+                            "timeline_verdict": "Ready in ~15-25 min",
+                            "is_non_obvious": False,
+                            "approach_steps": ["Pick closest burger or sandwich spot", "Order value combo", "Enjoy quick pickup or delivery"],
+                            "estimated_duration": "20 mins",
+                            "estimated_cost": "Budget-friendly",
+                            "pros": ["Fastest turnaround", "Clear combo pricing"],
+                            "cons": ["Heavier / less fresh than grill"],
+                            "people_feedback": ["Best when you want zero wait."],
+                            "search_query_place": "",
+                            "resource_queries": [],
+                            "recommended_resources": [],
+                            "agent_citations": ["Timekeeper Gremlin picked fastest turnaround"],
+                            "scores": {"expected_results": 8.1, "time_fit": 9.5, "cost_efficiency": 8.9, "feasibility": 9.3, "resources_fit": 9.1, "risk_safety": 8.5},
+                            "rank_explanation": "Fastest and easiest local option.",
+                        },
+                        {
+                            "id": "plan_c",
+                            "title": "Neighborhood Cafe & Bakery Bite",
+                            "tagline": "Relaxed coffee, savory pastry, or panini at a nearby cafe.",
+                            "destination_or_focus": "Nearby Cafe / Bakery",
+                            "distance_or_effort": "Within ~1-2 km of your area",
+                            "timeline_verdict": "Ready in ~15-20 min",
+                            "is_non_obvious": True,
+                            "approach_steps": ["Pick a nearby cafe on the map", "Pair a warm savory sandwich with tea/coffee", "Dine in or grab takeaway"],
+                            "estimated_duration": "20 mins",
+                            "estimated_cost": "Budget to Moderate",
+                            "pros": ["Calm atmosphere", "Great for lighter appetite"],
+                            "cons": ["Smaller portion for heavy hunger"],
+                            "people_feedback": ["Great change of pace for a stress-free meal."],
+                            "search_query_place": "",
+                            "resource_queries": [],
+                            "recommended_resources": [],
+                            "agent_citations": ["Possibility Gremlin suggested a relaxed cafe option"],
+                            "scores": {"expected_results": 8.4, "time_fit": 9.0, "cost_efficiency": 8.6, "feasibility": 9.0, "resources_fit": 8.9, "risk_safety": 9.1},
+                            "rank_explanation": "Calm, cozy alternative right in your area.",
+                        },
+                    ],
+                    "coordinator_note": "Local dining/delivery options grounded to your stated area.",
+                }
+        elif is_vacation:
             data = {
                 "goal_category": "travel",
                 "plans": [
