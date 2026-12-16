@@ -19,9 +19,7 @@ const SHOWCASE_ANIMS = [
   { id: "idle", label: "Idle" },
   { id: "wave", label: "Wave" },
   { id: "concussed", label: "Dizzy" },
-  { id: "explaining", label: "Explain" },
   { id: "tourHop", label: "Hop" },
-  { id: "grabbed", label: "Hold" },
   { id: "sleeping", label: "Snooze" },
 ];
 
@@ -55,7 +53,6 @@ export default function GremlinGuideCompanion({ activeTab }) {
   const [isDragging, setIsDragging] = useState(false);
   const [gliding, setGliding] = useState(false);
   const [velocityX, setVelocityX] = useState(0);
-  const [velocityY, setVelocityY] = useState(0);
   const [lookAt, setLookAt] = useState({ x: 0, y: 0 });
   const [hoveredZoneId, setHoveredZoneId] = useState(null);
   const [activeZoneId, setActiveZoneId] = useState(null);
@@ -97,11 +94,8 @@ export default function GremlinGuideCompanion({ activeTab }) {
       if (!d.active) return;
       if (performance.now() - d.lastMoveAt > 52) {
         d.smoothVx *= 0.88;
-        d.smoothVy *= 0.88;
         if (Math.abs(d.smoothVx) < 0.05) d.smoothVx = 0;
-        if (Math.abs(d.smoothVy) < 0.05) d.smoothVy = 0;
         setVelocityX(d.smoothVx);
-        setVelocityY(d.smoothVy);
       }
       rafId = requestAnimationFrame(decay);
     };
@@ -119,7 +113,7 @@ export default function GremlinGuideCompanion({ activeTab }) {
   useEffect(() => {
     const enterTimer = setTimeout(() => {
       setAnimState((prev) => (prev === "entering" ? "idle" : prev));
-    }, 1800);
+    }, 2650);
     const hintTimer = setTimeout(() => setShowHint(false), 6500);
     return () => {
       clearTimeout(enterTimer);
@@ -180,19 +174,13 @@ export default function GremlinGuideCompanion({ activeTab }) {
     }
   }, [hoveredZoneId, activeZoneId, isDragging]);
 
-  // Determine effective animation state
+  // Determine effective animation state (Idle, Wave, Dizzy, Hop, Snooze only)
   const effectiveAnim = manualAnim
     ? manualAnim
     : isDragging
-    ? hoveredZoneId
-      ? "hoverZone"
-      : "grabbed"
+    ? "idle"
     : gliding
     ? "tourHop"
-    : activeZoneId
-    ? animState === "dropped" || animState === "concussed"
-      ? animState
-      : "explaining"
     : animState;
 
   const findZoneUnderPoint = useCallback((clientX, clientY) => {
@@ -258,9 +246,7 @@ export default function GremlinGuideCompanion({ activeTab }) {
         d.lastClientY = ev.clientY;
         d.lastMoveAt = now;
         d.smoothVx = d.smoothVx * 0.52 + instVx * 0.48;
-        d.smoothVy = d.smoothVy * 0.52 + instVy * 0.48;
         setVelocityX(d.smoothVx);
-        setVelocityY(d.smoothVy);
 
         // Detect vigorous left-right shaking to trigger concussion / dizzy state
         d.shakeEnergy *= Math.exp(-dtMs / 750);
@@ -313,7 +299,6 @@ export default function GremlinGuideCompanion({ activeTab }) {
       setIsDragging(false);
       setShakeWarning(false);
       setVelocityX(0);
-      setVelocityY(0);
 
       if (animTimerRef.current) clearTimeout(animTimerRef.current);
 
@@ -335,15 +320,14 @@ export default function GremlinGuideCompanion({ activeTab }) {
           setAnimState("concussed");
           animTimerRef.current = setTimeout(() => setAnimState("idle"), 3600);
         } else {
-          setAnimState("dropped");
-          animTimerRef.current = setTimeout(() => setAnimState("idle"), 580);
+          setAnimState("idle");
         }
       } else {
-        // Quick click -> wave & toggle menu
+        // Quick click -> full Mixamo wave & toggle menu
         setMenuOpen((v) => !v);
         setActiveZoneId(null);
         setAnimState("wave");
-        animTimerRef.current = setTimeout(() => setAnimState("idle"), 1900);
+        animTimerRef.current = setTimeout(() => setAnimState("idle"), 2750);
       }
     };
 
@@ -430,12 +414,12 @@ export default function GremlinGuideCompanion({ activeTab }) {
         onClick={() => {
           setMinimized(false);
           setAnimState("entering");
-          setTimeout(() => setAnimState("idle"), 1600);
+          setTimeout(() => setAnimState("idle"), 2650);
         }}
-        className="fixed bottom-5 right-5 z-50 inline-flex items-center gap-2 rounded-full border border-[#E2DDD2] bg-white px-3.5 py-2 text-xs font-semibold text-[#141413] shadow-lg transition hover:border-[#C96442]"
+        className="g-float-popover fixed bottom-5 right-5 z-50 inline-flex items-center gap-2 !rounded-full px-3.5 py-2 text-xs font-bold text-[var(--g-text)] transition hover:-translate-y-0.5"
         title="Wake 3D Guide Gremlin"
       >
-        <span className="h-2.5 w-2.5 rounded-full bg-[#C96442]" />
+        <span className="h-2.5 w-2.5 rounded-full bg-[var(--g-accent)]" />
         Wake Guide Gremlin
       </button>
     );
@@ -443,7 +427,6 @@ export default function GremlinGuideCompanion({ activeTab }) {
 
   // Decide which side the tutorial card / menu should anchor on
   const onRightHalf = pos.x + GREMLIN_SIZE / 2 > window.innerWidth / 2;
-  const explainSide = onRightHalf ? -1 : 1;
   const activeGuide = activeZoneId ? GUIDE_ZONES[activeZoneId] : null;
   const hoveredGuide = hoveredZoneId ? GUIDE_ZONES[hoveredZoneId] : null;
 
@@ -475,15 +458,21 @@ export default function GremlinGuideCompanion({ activeTab }) {
       >
         {/* First-load Whisper Hint */}
         {showHint && !isDragging && !activeGuide && !menuOpen && (
-          <div className="speech-pop pointer-events-none absolute -top-9 right-1 w-max max-w-[220px] rounded-xl border border-[#E2DDD2] bg-white px-3 py-1.5 text-[11px] font-medium text-[#141413] shadow-md">
+          <div className="g-float-popover speech-pop pointer-events-none absolute -top-9 right-1 w-max max-w-[220px] px-3 py-1.5 text-[11px] font-semibold text-[var(--g-text)]">
             Hold &amp; drag me onto any section!
-            <span className="absolute -bottom-1.5 right-10 h-2.5 w-2.5 rotate-45 border-b border-r border-[#E2DDD2] bg-white" />
+            <span
+              className="absolute -bottom-1.5 right-10 h-2.5 w-2.5 rotate-45 border-b border-r"
+              style={{
+                backgroundColor: "var(--g-surface)",
+                borderColor: "var(--g-border-strong)",
+              }}
+            />
           </div>
         )}
 
         {/* Snoozing Zzz bubble */}
         {effectiveAnim === "sleeping" && !isDragging && (
-          <div className="pointer-events-none absolute -top-3 right-2 animate-pulse rounded-full border border-[#E6E2D8] bg-white/95 px-2 py-0.5 text-[10px] font-semibold tracking-widest text-[#6E6B63] shadow-xs">
+          <div className="g-float-popover pointer-events-none absolute -top-3 right-2 animate-pulse !rounded-full px-2 py-0.5 text-[10px] font-bold tracking-widest text-[var(--g-text-muted)]">
             z z z
           </div>
         )}
@@ -498,7 +487,7 @@ export default function GremlinGuideCompanion({ activeTab }) {
                 <span className="absolute bottom-0 right-1 text-xs text-amber-400 drop-shadow-xs">★</span>
               </div>
             </div>
-            <div className="speech-pop pointer-events-none absolute -top-9 left-1/2 w-max -translate-x-1/2 rounded-full border border-amber-300 bg-amber-50 px-2.5 py-0.5 text-[10px] font-semibold text-amber-900 shadow-xs">
+            <div className="g-badge-warn speech-pop pointer-events-none absolute -top-9 left-1/2 w-max -translate-x-1/2 rounded-full px-2.5 py-0.5 text-[10px] font-bold shadow-xs">
               Whoa… dizzy!
             </div>
           </>
@@ -506,7 +495,13 @@ export default function GremlinGuideCompanion({ activeTab }) {
 
         {/* Dragging Target Preview Pill */}
         {isDragging && (
-          <div className="pointer-events-none absolute -top-8 left-1/2 w-max max-w-[230px] -translate-x-1/2 rounded-full bg-[#141413] px-3 py-1 text-[11px] font-semibold text-white shadow-md">
+          <div
+            className="pointer-events-none absolute -top-8 left-1/2 w-max max-w-[230px] -translate-x-1/2 rounded-full px-3 py-1 text-[11px] font-bold shadow-md"
+            style={{
+              backgroundColor: "var(--g-accent)",
+              color: "var(--g-accent-fg)",
+            }}
+          >
             {shakeWarning
               ? "Whoa! Too fast — getting dizzy!"
               : hoveredGuide
@@ -519,16 +514,14 @@ export default function GremlinGuideCompanion({ activeTab }) {
           animation={effectiveAnim}
           size={GREMLIN_SIZE}
           velocityX={velocityX}
-          velocityY={velocityY}
           lookAt={lookAt}
-          explainSide={explainSide}
         />
 
         {/* Subtle Grab Pill under feet */}
         {!isDragging && (
           <div className="pointer-events-none -mt-3 flex justify-center">
-            <span className="inline-flex items-center gap-1 rounded-full border border-[#E6E2D8] bg-white/90 px-2 py-0.5 text-[10px] font-medium text-[#6E6B63] shadow-2xs backdrop-blur-xs">
-              <GripHorizontal className="h-2.5 w-2.5 text-[#C96442]" />
+            <span className="inline-flex items-center gap-1 rounded-full border border-[var(--g-border)] bg-[var(--g-surface)]/90 px-2 py-0.5 text-[10px] font-semibold text-[var(--g-text-secondary)] shadow-2xs backdrop-blur-xs">
+              <GripHorizontal className="h-2.5 w-2.5 text-[var(--g-accent)]" />
               Guide
             </span>
           </div>
@@ -539,43 +532,49 @@ export default function GremlinGuideCompanion({ activeTab }) {
       {activeGuide && !isDragging && (
         <div
           style={{ left: cardLeft, top: cardTop, width: cardWidth }}
-          className="speech-pop fixed z-50 rounded-2xl border border-[#141413] bg-white p-4 shadow-xl"
+          className="g-float-popover speech-pop fixed z-50 p-4"
         >
           <div className="flex items-start justify-between gap-2">
             <div>
-              <span className="inline-block rounded-full border border-[#EED3C8] bg-[#FBF2EE] px-2 py-0.5 text-[10px] font-semibold text-[#9A4227]">
+              <span className="g-badge-accent inline-block rounded-full px-2 py-0.5 font-mono text-[10px] font-semibold">
                 {activeGuide.badge}
               </span>
-              <h3 className="mt-1 font-serif-display text-base font-medium text-[#141413]">
+              <h3 className="font-display mt-1 text-base font-bold">
                 {activeGuide.title}
               </h3>
             </div>
             <button
               type="button"
               onClick={() => setActiveZoneId(null)}
-              className="rounded-lg p-1 text-[#6E6B63] hover:bg-[#FAF9F6] hover:text-[#141413]"
+              className="rounded-lg p-1 text-[var(--g-text-muted)] hover:bg-[var(--g-surface-2)] hover:text-[var(--g-text)]"
               title="Close guide"
             >
               <X className="h-4 w-4" />
             </button>
           </div>
 
-          <p className="mt-1.5 text-xs leading-relaxed text-[#3D3C38]">
+          <p className="mt-1.5 text-xs leading-relaxed text-[var(--g-text-secondary)]">
             {activeGuide.summary}
           </p>
 
           {activeGuide.steps?.length > 0 && (
-            <div className="mt-3 rounded-xl bg-[#FAF9F6] p-3">
-              <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-[#6E6B63]">
+            <div className="g-panel-recessed mt-3 p-3">
+              <div className="mb-1.5 font-mono text-[10px] font-bold uppercase tracking-wider text-[var(--g-text-muted)]">
                 How to use it
               </div>
-              <ol className="space-y-1 text-xs text-[#141413]">
+              <ol className="space-y-1 text-xs">
                 {activeGuide.steps.map((step, i) => (
                   <li key={i} className="flex items-start gap-2">
-                    <span className="mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-[#141413] text-[10px] font-bold text-white">
+                    <span
+                      className="mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full font-mono text-[10px] font-bold"
+                      style={{
+                        backgroundColor: "var(--g-accent)",
+                        color: "var(--g-accent-fg)",
+                      }}
+                    >
                       {i + 1}
                     </span>
-                    <span className="leading-snug text-[#2D2C28]">{step}</span>
+                    <span className="leading-snug text-[var(--g-text)]">{step}</span>
                   </li>
                 ))}
               </ol>
@@ -583,21 +582,21 @@ export default function GremlinGuideCompanion({ activeTab }) {
           )}
 
           {activeGuide.tips?.length > 0 && (
-            <ul className="mt-2.5 space-y-1 text-[11px] text-[#6E6B63]">
+            <ul className="mt-2.5 space-y-1 text-[11px] text-[var(--g-text-muted)]">
               {activeGuide.tips.map((tip, i) => (
                 <li key={i} className="flex items-start gap-1.5">
-                  <Sparkles className="mt-0.5 h-3 w-3 shrink-0 text-[#C96442]" />
+                  <Sparkles className="mt-0.5 h-3 w-3 shrink-0 text-[var(--g-accent)]" />
                   <span>{tip}</span>
                 </li>
               ))}
             </ul>
           )}
 
-          <div className="mt-3.5 flex items-center justify-between border-t border-[#F0ECE1] pt-2.5">
+          <div className="mt-3.5 flex items-center justify-between border-t border-[var(--g-border)] pt-2.5">
             <button
               type="button"
               onClick={() => setMinimized(true)}
-              className="inline-flex items-center gap-1 text-[11px] font-medium text-[#6E6B63] hover:text-[#141413]"
+              className="inline-flex items-center gap-1 text-[11px] font-semibold text-[var(--g-text-muted)] hover:text-[var(--g-text)]"
             >
               <Minimize2 className="h-3 w-3" />
               Minimize
@@ -606,10 +605,10 @@ export default function GremlinGuideCompanion({ activeTab }) {
             <button
               type="button"
               onClick={handleNextStop}
-              className="inline-flex items-center gap-1 rounded-xl bg-[#141413] px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-[#2C2C2A]"
+              className="g-btn-cta inline-flex items-center gap-1 px-3 py-1.5 text-xs font-bold"
             >
               Next stop
-              <ArrowRight className="h-3.5 w-3.5 text-[#C96442]" />
+              <ArrowRight className="h-3.5 w-3.5" />
             </button>
           </div>
         </div>
@@ -618,11 +617,11 @@ export default function GremlinGuideCompanion({ activeTab }) {
       {/* Quick Menu & Animation Showcase on simple click */}
       {menuOpen && !activeGuide && !isDragging && (
         <div
-          style={{ left: cardLeft, top: Math.max(16, Math.min(window.innerHeight - 280, pos.y - 40)), width: 280 }}
-          className="speech-pop fixed z-50 rounded-2xl border border-[#E2DDD2] bg-white p-4 shadow-xl"
+          style={{ left: cardLeft, top: Math.max(16, Math.min(window.innerHeight - 280, pos.y - 40)), width: 284 }}
+          className="g-float-popover speech-pop fixed z-50 p-4"
         >
           <div className="flex items-center justify-between">
-            <div className="font-serif-display text-sm font-medium text-[#141413]">
+            <div className="font-display text-sm font-bold">
               3D Gremlin Guide
             </div>
             <button
@@ -631,28 +630,28 @@ export default function GremlinGuideCompanion({ activeTab }) {
                 setMenuOpen(false);
                 setManualAnim(null);
               }}
-              className="rounded-lg p-1 text-[#6E6B63] hover:bg-[#FAF9F6]"
+              className="rounded-lg p-1 text-[var(--g-text-muted)] hover:bg-[var(--g-surface-2)]"
             >
               <X className="h-3.5 w-3.5" />
             </button>
           </div>
 
-          <p className="mt-1 text-xs text-[#6E6B63]">
-            Click-hold and drag me onto any section of the page to see how it works, or start a tour.
+          <p className="mt-1 text-xs text-[var(--g-text-muted)]">
+            Click-hold and drag me onto any section of the Studio to see how it works, or start a tour.
           </p>
 
           <button
             type="button"
             onClick={handleStartTour}
-            className="mt-3 flex w-full items-center justify-center gap-1.5 rounded-xl bg-[#141413] px-3 py-2 text-xs font-semibold text-white hover:bg-[#2C2C2A]"
+            className="g-btn-cta mt-3 flex w-full items-center justify-center gap-1.5 px-3 py-2 text-xs font-bold"
           >
-            <Compass className="h-3.5 w-3.5 text-[#C96442]" />
+            <Compass className="h-3.5 w-3.5" />
             Start Guided Tour
           </button>
 
-          <div className="mt-3 border-t border-[#F0ECE1] pt-2.5">
-            <div className="mb-1.5 flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-[#6E6B63]">
-              <Play className="h-2.5 w-2.5 text-[#C96442]" />
+          <div className="mt-3 border-t border-[var(--g-border)] pt-2.5">
+            <div className="mb-1.5 flex items-center gap-1 font-mono text-[10px] font-bold uppercase tracking-wider text-[var(--g-text-muted)]">
+              <Play className="h-2.5 w-2.5 text-[var(--g-accent)]" />
               Preview 3D Animations
             </div>
             <div className="flex flex-wrap gap-1">
@@ -663,10 +662,10 @@ export default function GremlinGuideCompanion({ activeTab }) {
                     key={item.id}
                     type="button"
                     onClick={() => setManualAnim(item.id === "idle" ? null : item.id)}
-                    className={`rounded-lg border px-2 py-1 text-[11px] font-medium transition ${
+                    className={`rounded-lg border px-2 py-1 text-[11px] font-semibold transition ${
                       active
-                        ? "border-[#141413] bg-[#141413] text-white"
-                        : "border-[#E2DDD2] bg-[#FAF9F6] text-[#4A4842] hover:bg-[#F0ECE1]"
+                        ? "border-[var(--g-accent)] bg-[var(--g-accent)] text-[var(--g-accent-fg)]"
+                        : "border-[var(--g-border)] bg-[var(--g-surface-2)] text-[var(--g-text-secondary)] hover:border-[var(--g-accent)]"
                     }`}
                   >
                     {item.label}
@@ -676,11 +675,11 @@ export default function GremlinGuideCompanion({ activeTab }) {
             </div>
           </div>
 
-          <div className="mt-3 flex items-center justify-between border-t border-[#F0ECE1] pt-2.5 text-[11px]">
+          <div className="mt-3 flex items-center justify-between border-t border-[var(--g-border)] pt-2.5 text-[11px]">
             <button
               type="button"
               onClick={handleResetCorner}
-              className="inline-flex items-center gap-1 font-medium text-[#6E6B63] hover:text-[#141413]"
+              className="inline-flex items-center gap-1 font-semibold text-[var(--g-text-muted)] hover:text-[var(--g-text)]"
             >
               <RotateCcw className="h-3 w-3" />
               Reset corner
@@ -691,7 +690,7 @@ export default function GremlinGuideCompanion({ activeTab }) {
                 setMenuOpen(false);
                 setMinimized(true);
               }}
-              className="inline-flex items-center gap-1 font-medium text-[#6E6B63] hover:text-[#141413]"
+              className="inline-flex items-center gap-1 font-semibold text-[var(--g-text-muted)] hover:text-[var(--g-text)]"
             >
               <Minimize2 className="h-3 w-3" />
               Minimize

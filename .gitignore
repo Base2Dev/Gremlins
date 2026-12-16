@@ -17,6 +17,7 @@ frontend/node_modules/
 frontend/dist/
 frontend-v2/node_modules/
 frontend-v2/dist/
+frontend-v2/.vite/
 3D/*.obj
 3D/*.fbx
 .DS_Store

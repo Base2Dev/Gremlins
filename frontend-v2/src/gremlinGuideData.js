@@ -8,37 +8,37 @@ export const GUIDE_ZONES = {
     title: "Start a New Goal",
     badge: "Navigation",
     summary:
-      "Opens a fresh planning thread without deleting or overwriting any of your previous goals.",
+      "Opens a clean goal composer without deleting or overwriting any of your saved sessions.",
     steps: [
-      "Click New goal anytime to return to the blank prompt bar.",
-      "Type a short goal — even one rough sentence works.",
-      "Press Enter and the right specialist Gremlins will pop out.",
+      "Click New goal in the left sidebar anytime.",
+      "Type a rough goal or pick a starter chip.",
+      "Press Enter and only the relevant specialist Gremlins will appear.",
     ],
     tips: [
-      "Your past goal sessions stay saved in Recents right below.",
+      "All previous runs remain saved safely under Recents in the sidebar.",
     ],
   },
   "sidebar-maker": {
-    title: "Gremlin Maker & Library",
+    title: "Gremlin Maker",
     badge: "Custom Specialists",
     summary:
       "Create your own reusable specialist Gremlins with custom analytical roles, personality traits, and judging criteria.",
     steps: [
-      "Open Gremlin Maker from the sidebar.",
+      "Open Gremlin Maker from the left sidebar.",
       "Define Name, Analytical Role, Traits, and Focus Criteria.",
-      "Run a Sandbox Test before saving it for any future goal.",
+      "Run a Sandbox Test before saving it for future goals.",
     ],
     tips: [
       "Every custom Gremlin passes Guardrail Middleware live as you type.",
     ],
   },
   "sidebar-audit": {
-    title: "Middleware & API Audit",
+    title: "Audit & API",
     badge: "Observability",
     summary:
       "Inspect every step behind the scenes: HTTP correlation IDs, Guardrail checks, local Ollama vs Gemini fallback routing, and MCDA scores.",
     steps: [
-      "Click Audit & API to view the live trace timeline.",
+      "Click Audit & API in the left sidebar to view the trace timeline.",
       "Filter by stage (identifier, guardrail, agent_execution, mcda_ranking).",
       "Expand JSON on any row or send a direct raw API test prompt.",
     ],
@@ -48,15 +48,28 @@ export const GUIDE_ZONES = {
   },
   "sidebar-recents": {
     title: "Recent Goal Sessions",
-    badge: "History",
+    badge: "Saved History",
     summary:
-      "All your goal planning sessions are saved to SQLite/PostgreSQL so you can switch back anytime.",
+      "All your goal planning sessions are saved to the database so you can jump back into any plan or roadmap.",
     steps: [
-      "Click any past goal in Recents to reload its Gremlins, plans, and roadmap.",
-      "Your checked roadmap tasks remain saved automatically.",
+      "Click any goal under Recents in the left sidebar.",
+      "Reload its Gremlins, ranked plans, and interactive roadmap instantly.",
     ],
     tips: [
-      "You can re-tune MCDA weights or rebuild a roadmap on any saved goal.",
+      "You can re-tune MCDA weights or check off tasks on any saved session.",
+    ],
+  },
+  "theme-switcher": {
+    title: "UI Theme Switcher",
+    badge: "Appearance",
+    summary:
+      "Switch between 5 clean light and dark themes — Sage Air, Pure Slate, Obsidian, Nordic Teal, and Carbon Dusk.",
+    steps: [
+      "Click the theme pill in the top-right corner.",
+      "Pick any light or dark palette to match your workspace.",
+    ],
+    tips: [
+      "Your chosen theme is saved automatically across reloads.",
     ],
   },
   "sidebar-status": {
@@ -80,11 +93,11 @@ export const GUIDE_ZONES = {
     title: "Goal Prompt Composer",
     badge: "Step 1 • Intake",
     summary:
-      "Write what you want to achieve in plain language. You don't need prompt engineering — the Coordinator clarifies missing details automatically.",
+      "Write what you want to achieve in plain language. You don't need prompt engineering — the Coordinator routes specialists and clarifies missing details automatically.",
     steps: [
       "Type your goal (short or detailed).",
-      "Press Enter (or click the terracotta arrow button) to submit.",
-      "Only the specialist Gremlins relevant to your goal will pop out.",
+      "Press Enter (or click the send button) to start.",
+      "Specialist Gremlins stay tucked away until your goal is submitted.",
     ],
     tips: [
       "Use Shift + Enter to add a line break without submitting.",
